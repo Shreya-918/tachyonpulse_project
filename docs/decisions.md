@@ -1,0 +1,48 @@
+# Architecture Decisions (ADR log)
+
+One line each. Cite these in the viva when asked "why".
+
+---
+
+**ADR-001 — Wrap the stdlib sampler, don't build one.**
+Decision: use Python 3.15's `profiling.sampling` (Tachyon) as the engine.
+Why: it already implements PID attach, async-aware unwinding, folded/binary output and
+measured low overhead. Rebuilding it would consume the whole month and be worse.
+
+**ADR-002 — Statistical sampling over deterministic tracing.**
+Decision: statistical (≈1 kHz) profiling rather than `cProfile`/`sys.settrace`.
+Why: tracing instruments every call/return and commonly costs 50%+ throughput;
+sampling observes at fixed intervals and stays within our <2% target.
+
+**ADR-003 — Files on disk as the inter-developer contract, not imports.**
+Decision: producer writes `runs/<id>/`; consumer reads it. No cross-imports between
+`pulse.agent` and `pulse.engine`.
+Why: two branches, one repo. File contracts let both developers work in parallel
+without breaking each other's branch, and survive crashes and restarts.
+
+**ADR-004 — Binary snapshot is the diff source.**
+Decision: always record `samples.bin` alongside folded text.
+Why: the stdlib `--diff-flamegraph BASELINE` accepts a binary baseline only; folded
+input silently produces nothing. Verified on 2026-12-10.
+
+**ADR-005 — Rust as a sidecar binary, not a PyO3 extension.**
+Decision: `rust/pulse_fold` reads stdin and writes JSON to stdout; Python calls it with
+`subprocess`. `PULSE_RUST=0` forces the Python path.
+Why: no ABI/MSVC coupling, trivially debuggable, and the demo cannot die if the build
+breaks. Still satisfies the "Python + Rust" requirement.
+
+**ADR-006 — Auto-fallback when async-aware profiling fails.**
+Decision: detect whether the target has a running event loop; if not, sample threads
+and set `fallback: true` in C7.
+Why: verified failure mode — `--async-aware` against a non-async target yields a 100%
+sample error rate and an empty profile. An empty graph is a product bug, not a result.
+
+**ADR-007 — Blocker alerts over a file, not a socket.**
+Decision: the injected agent appends JSONL to `blockers.jsonl`; the server tails it.
+Why: no IPC lifecycle to manage across branch boundaries, replayable after a crash,
+and ≤300 ms latency is enough for a 20 ms threshold alert.
+
+**ADR-008 — d3-flame-graph's tree shape is canonical (C3).**
+Decision: emit exactly `{name, value, children}` and nothing required beyond it.
+Why: lets the UI use the library directly and keeps the Rust/Python engines comparable
+byte-for-byte in tests.

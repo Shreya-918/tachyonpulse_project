@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+runs/
+node_modules/
+dist/
+build/
+*.log
+.env
+.DS_Store
+rust/**/target/

@@ -1,0 +1,54 @@
+# Agent / Sampler Engine — task list
+
+Owner: **Shreya**. Branch: `shreya`.
+Paths: `pulse/agent/**`, `pulse/cli.py`, `rust/**`, `targets/**`, `spikes/**`, `bench/**`.
+
+## Invariant
+
+This package writes data. It never imports `pulse.engine` or `pulse.server`.
+It produces exactly the layout in `docs/contracts.md` C1.
+
+## Week 0 — verification spikes (before product code)
+
+| ID | Spike | Done when |
+|---|---|---|
+| T0.2 | attach to a live PID | folded file with >0 lines |
+| T0.3 | async-aware attach to FastAPI | `<task>` frames + `app.py:block:18` |
+| T0.4 | `sys.monitoring` timing | prints ~50 ms for a 50 ms sleep |
+| T0.5 | `sys.remote_exec` handshake | injected script writes marker with target PID |
+| T0.6 | binary baseline for diff | stdlib diff produces an HTML file |
+| T0.7 | Rust toolchain + JSON binary | `cargo build --release` works, Python calls it |
+
+Record each result in `docs/spike-report.md`.
+
+## Week 1 — walking skeleton (producer side)
+
+| ID | Task | Output |
+|---|---|---|
+| T1.1 | chaos target app | `targets/chaos_app/` |
+| T1.2 | PID resolver (uvicorn spawns a child!) | `pulse/agent/pid_resolver.py` |
+| T1.3 | session model + CLI wiring | `pulse/agent/session.py` |
+| T1.4 | sampler wrapper (folded + binary) | `pulse/agent/sampler.py` |
+| T1.4b | `pulse stream` chunk writer (C7) | `runs/<id>/chunks/` |
+
+## Week 2
+
+T2.1 async-aware + auto-fallback · T2.3 injection · T2.4 blocker detector ·
+T2.5 blocker events (C6) · T2.6 overhead audit
+
+## Week 3
+
+T3.4 Rust `pulse_fold` · T3.5 benchmark + Python fallback · `pulse dump`
+
+## Week 4
+
+Hung-process dump command · hardening · viva notes
+
+## Verified environment facts (2026-12-10)
+
+- `profiling.sampling` attach works: 999.91 samples/s, 0.16% error on uvicorn.
+- `--async-aware` and `--all-threads` are mutually exclusive.
+- `--async-aware` on a non-async target: 100% error, empty output → must auto-fallback.
+- `sys.remote_exec` scripts have **no `__file__`**.
+- `--diff-flamegraph` requires a **binary** baseline, not folded.
+- uvicorn may spawn a child; only the serving PID accepts attach.

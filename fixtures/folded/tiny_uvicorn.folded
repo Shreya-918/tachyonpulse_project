@@ -1,0 +1,3 @@
+tid:24892;pulse_target.py:<module>:9 2000
+tid:29724;threading.py:Thread._bootstrap:1181;threading.py:Thread._bootstrap_inner:1219;threading.py:Thread.run:1161;pulse_target.py:<lambda>:6;pulse_target.py:burn:4 2000
+tid:3636;<task>:Task-30:0;h11_impl.py:RequestResponseCycle.run_asgi:415;app.py:block:18 63
