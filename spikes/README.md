@@ -1,6 +1,6 @@
 # API verification spikes
 
-Owner: Shreya. Each file is a **small experiment** that proves a Python 3.15 API works on
+Each file is a **small experiment** that proves a Python 3.15 API works on
 this machine before any product code depends on it.
 
 | File | Proves |

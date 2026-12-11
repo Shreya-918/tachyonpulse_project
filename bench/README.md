@@ -1,6 +1,6 @@
 # Benchmarks
 
-Owner: Shreya. Produces the numbers required by the mid-project and final reviews.
+Produces the numbers required by the mid-project and final reviews.
 
 - `overhead.py` — control vs attached throughput/p50/p99, 5 runs, medians, 100 Hz vs 1 kHz
 - results recorded in `docs/overhead.md`

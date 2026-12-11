@@ -1,9 +1,8 @@
-"""Contract tests: the guard that keeps both branches compatible.
+"""Contract tests: the guard that keeps the layers compatible.
 
-These tests do not import product code (the engine is built in parallel), so they run
-from day 1 and must stay green on every pull request.
-
-Owner: shared. Changing this file requires review from both developers.
+These tests do not import product code (some modules are built later), so they run from
+day 1 and must stay green on every commit. Changing a contract in `docs/contracts.md`
+requires updating this file in the same commit.
 """
 from __future__ import annotations
 

@@ -2,31 +2,28 @@
 
 **Version:** 1.0
 **Frozen:** 2026-12-11
-**Status:** binding for both developers
+**Status:** binding for all modules
 
-This file is the seam between the two branches. Neither developer imports the other's
-code; they exchange **files on disk** and **WebSocket messages**. Changing any shape
-below requires a pull request that also updates `tests/test_contracts.py`.
+This file is the seam between the producer (`pulse.agent`) and the consumers
+(`pulse.engine`, `pulse.server`, `pulse.ui`). Layers never import each other's code; they
+exchange **files on disk** and **WebSocket messages**. Changing any shape below requires a
+matching update to `tests/test_contracts.py` in the same commit.
 
 ---
 
-## C0 — Ownership (enforced by review and by `tests/test_contracts.py`)
+## C0 — Layer boundaries (enforced by `tests/test_contracts.py`)
 
-| Path | Owner | May be read by |
-|---|---|---|
-| `pulse/agent/**` | Shreya | everyone |
-| `pulse/cli.py` | Shreya | everyone |
-| `rust/**` | Shreya | everyone |
-| `targets/**` | Shreya | everyone |
-| `spikes/**`, `bench/**` | Shreya | everyone |
-| `pulse/engine/**` | Friend | everyone |
-| `pulse/server/**` | Friend | everyone |
-| `pulse/ui/**` | Friend | everyone |
-| `docs/contracts.md`, `README.md`, `requirements.txt` | shared | change only by PR |
+| Layer | Path | Reads | Writes |
+|---|---|---|---|
+| Producer | `pulse/agent/**`, `pulse/cli.py` | target process | `runs/<id>/` (C1–C7) |
+| Engine | `pulse/engine/**`, `rust/**` | `runs/<id>/` | trees, diffs, reports (C3) |
+| Server | `pulse/server/**` | `runs/<id>/`, engine output | HTTP + WebSocket (C4) |
+| UI | `pulse/ui/**` | HTTP + WebSocket (C4) | — |
+| Harness | `tests/**`, `targets/**`, `spikes/**`, `bench/**`, `scripts/**` | any layer | test and benchmark artifacts |
 
 **Import rule:** `pulse.engine` must never import `pulse.agent`, and `pulse.agent` must
-never import `pulse.engine`. The only exception is `pulse/cli.py`, which may call both.
-`tests/test_contracts.py` fails the build if this rule is broken.
+never import `pulse.engine` or `pulse.server`. The only exception is `pulse/cli.py`, which
+may call any layer. `tests/test_contracts.py` fails the build if this rule is broken.
 
 ---
 
@@ -101,7 +98,7 @@ Rules:
 
 ---
 
-## C4 — WebSocket messages (owned by the dashboard branch)
+## C4 — WebSocket messages (server → UI)
 
 Endpoint: `ws://127.0.0.1:8050/ws/stream`
 
@@ -186,5 +183,5 @@ fell back to thread sampling. The dashboard must show a badge when this is true.
 ## Versioning
 
 - Additive changes (new optional fields) → version stays, consumers must ignore unknown fields.
-- Breaking changes (rename, remove, change meaning) → bump to v2 and update both sides
-  in the same pull request.
+- Breaking changes (rename, remove, change meaning) → bump to v2 and update producer and
+  consumers in the same commit.

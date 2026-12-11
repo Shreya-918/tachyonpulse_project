@@ -1,7 +1,6 @@
 # Dashboard / Engine — task list
 
-Owner: **Friend**. Branch: `<friend-branch>`.
-Paths: `pulse/engine/**`, `pulse/server/**`, `pulse/ui/**`, `tests/test_engine_*.py`,
+Scope: `pulse/engine/**`, `pulse/server/**`, `pulse/ui/**`, `tests/test_engine_*.py`,
 `tests/test_server_*.py`, `docs/dashboard.md`.
 
 ## Invariant
@@ -27,7 +26,7 @@ and never imports `pulse.agent`. WebSocket and HTTP shapes are owned here (C4).
 ## Definition of done for every task
 
 `python -m pytest` green, `python -m ruff check` clean, real output pasted in the
-handoff message, commit pushed to the friend branch, no files outside ownership touched.
+handoff message, commit pushed to `main`, no files outside the layer boundaries touched.
 
 ## What to be able to explain (viva)
 

@@ -14,11 +14,11 @@ Decision: statistical (≈1 kHz) profiling rather than `cProfile`/`sys.settrace`
 Why: tracing instruments every call/return and commonly costs 50%+ throughput;
 sampling observes at fixed intervals and stays within our <2% target.
 
-**ADR-003 — Files on disk as the inter-developer contract, not imports.**
+**ADR-003 — Files on disk as the module contract, not imports.**
 Decision: producer writes `runs/<id>/`; consumer reads it. No cross-imports between
 `pulse.agent` and `pulse.engine`.
-Why: two branches, one repo. File contracts let both developers work in parallel
-without breaking each other's branch, and survive crashes and restarts.
+Why: producer and consumer are separate layers. File contracts keep them decoupled,
+survive crashes and restarts, and let either side be tested or replaced on its own.
 
 **ADR-004 — Binary snapshot is the diff source.**
 Decision: always record `samples.bin` alongside folded text.
@@ -39,7 +39,7 @@ sample error rate and an empty profile. An empty graph is a product bug, not a r
 
 **ADR-007 — Blocker alerts over a file, not a socket.**
 Decision: the injected agent appends JSONL to `blockers.jsonl`; the server tails it.
-Why: no IPC lifecycle to manage across branch boundaries, replayable after a crash,
+Why: no IPC lifecycle to manage across process boundaries, replayable after a crash,
 and ≤300 ms latency is enough for a 20 ms threshold alert.
 
 **ADR-008 — d3-flame-graph's tree shape is canonical (C3).**

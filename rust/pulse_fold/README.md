@@ -1,6 +1,6 @@
 # pulse_fold (Rust accelerator)
 
-Owner: Shreya. A **standalone binary** (no PyO3, no ABI coupling). Python calls it with
+A **standalone binary** (no PyO3, no ABI coupling). Python calls it with
 `subprocess`; `PULSE_RUST=0` forces the Python implementation.
 
 ## CLI contract (must stay stable)

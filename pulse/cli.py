@@ -1,7 +1,8 @@
 """TachyonPulse command line interface.
 
-Owner: Shreya. Other branches must not edit this file; the dashboard starts through
-`pulse.server.__main__.run`, which is delegated from the `serve` subcommand.
+This is the only module allowed to import from every layer (contracts.md C0). The
+dashboard starts through `pulse.server.__main__.run`, delegated from the `serve`
+subcommand.
 
 Week 0/1 status: argument surface only. Behaviour is added in T1.3 (`attach`),
 T2.x (`stream`, blocker injection) and T3.x (`dump`).
@@ -70,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
             from pulse.server.__main__ import run
         except ImportError:
             print(
-                "pulse serve is not implemented yet (owned by the dashboard branch).",
+                "pulse serve is not implemented yet (lands with the FastAPI backend).",
                 file=sys.stderr,
             )
             return 2

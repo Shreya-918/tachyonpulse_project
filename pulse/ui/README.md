@@ -1,6 +1,6 @@
 # Dashboard (React + d3-flame-graph)
 
-Owner: Friend. Scaffolded in task F4, once the static flamegraph (F3) works.
+Scaffolded in task F4, once the static flamegraph (F3) works.
 
 Planned structure:
 

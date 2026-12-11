@@ -6,9 +6,8 @@ Attach to a running process by PID — no code changes, no restart — and see w
 goes across OS threads and asyncio tasks. Detects event-loop blockers, diffs two
 sessions, and streams a live flamegraph to a React dashboard.
 
-> Status: **Week 0/1 bootstrap**. Contracts are frozen; modules are being implemented in
-> parallel on `shreya` and the dashboard branch. See `docs/contracts.md` before writing
-> any code.
+> Status: **Week 0/1 bootstrap**. Contracts are frozen; modules are implemented in
+> dependency order, one task at a time. See `docs/contracts.md` before writing any code.
 
 ---
 
@@ -37,7 +36,7 @@ target PID -> sampler -> async walking -> blocker detector
               folded -> tree -> diff -> FastAPI/WS -> React flamegraph
 ```
 
-The two halves never import each other. See `docs/contracts.md`.
+The layers never import each other. See `docs/contracts.md`.
 
 ---
 
@@ -63,26 +62,26 @@ python -m pulse --help
 ## Repository layout
 
 ```
-pulse/agent/      sampler engine, PID resolver, injection, blocker detector   (Shreya)
-pulse/engine/     folded parser, tree, snapshots, diff, report                (Friend)
-pulse/server/     FastAPI REST + WebSocket, health watcher                    (Friend)
-pulse/ui/         React + d3-flame-graph dashboard                            (Friend)
-rust/pulse_fold/  fold/tree/diff accelerator                                  (Shreya)
-targets/chaos_app/ demo service with deliberate faults                        (Shreya)
-spikes/           verified API experiments                                    (Shreya)
-bench/            overhead and Rust benchmarks                                (Shreya)
+pulse/agent/      sampler engine, PID resolver, injection, blocker detector
+pulse/engine/     folded parser, tree, snapshots, diff, report
+pulse/server/     FastAPI REST + WebSocket, health watcher
+pulse/ui/         React + d3-flame-graph dashboard
+rust/pulse_fold/  fold/tree/diff accelerator
+targets/chaos_app/ demo service with deliberate faults
+spikes/           verified API experiments
+bench/            overhead and Rust benchmarks
 fixtures/         golden test data
 docs/             contracts, decisions, architecture, viva notes
 ```
 
-## Branches
+## Working practice
 
-- `main` — stable, always runnable, protected
-- `shreya` — sampler engine, async walking, blocker detection, Rust
-- `<friend>` — engine, backend, dashboard
+Single developer. All commits land directly on `main`; no feature branches, no pull
+requests.
 
-Rules: never commit unfinished work to `main`; merge by pull request after tests pass;
-never edit files outside your ownership (`docs/contracts.md`, C0).
+Rules: `python -m pytest` and `python -m ruff check` must be green before every commit;
+keep commits small (one task = one commit) so any point in history is demo-ready; respect
+the layer boundaries in `docs/contracts.md` (C0).
 
 ## Documentation
 

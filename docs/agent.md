@@ -1,7 +1,6 @@
 # Agent / Sampler Engine — task list
 
-Owner: **Shreya**. Branch: `shreya`.
-Paths: `pulse/agent/**`, `pulse/cli.py`, `rust/**`, `targets/**`, `spikes/**`, `bench/**`.
+Scope: `pulse/agent/**`, `pulse/cli.py`, `rust/**`, `targets/**`, `spikes/**`, `bench/**`.
 
 ## Invariant
 

@@ -1,6 +1,6 @@
 # Chaos target app
 
-Owner: Shreya. A FastAPI service that is **deliberately unhealthy**, used to prove the
+A FastAPI service that is **deliberately unhealthy**, used to prove the
 profiler finds real problems. It must run on Python 3.15.2 like the profiler.
 
 Planned endpoints:
