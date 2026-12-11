@@ -68,12 +68,84 @@ async-aware-on-a-sync-target case) is a genuine mode problem, not noise.
 
 ---
 
+## T0.3 — Async-aware attach to a real FastAPI app ✅
+
+**Script:** `spikes/spike_async.py` · **Target:** `targets/chaos_app/app.py` (uvicorn,
+serving PID resolved from the listening port) · **New:** `tests/test_chaos_app.py`
+
+```powershell
+.\.venv\Scripts\python.exe spikes\spike_async.py --duration 5
+.\.venv\Scripts\python.exe spikes\spike_async.py --fallback-demo --duration 3
+```
+
+The spike spawns uvicorn on a free port, sends traffic to `/block`, `/cpu` and `/fast`
+while sampling, then validates the folded file.
+
+| Measurement | Async target (FastAPI) | Non-async target (`_target_busy.py`) |
+|---|---|---|
+| Duration | 5.00 s | 3.00 s |
+| Sampling rate requested | 1000 Hz | 1000 Hz |
+| Interval attempts | 4,999 (~999.8/s) | 2,999 (999.88/s) |
+| **Error rate** | **0.60%** | **100.00%** |
+| Unique stacks | 149 | 0 |
+| **Recorded samples** | **2,911** | **0** |
+| `<task>:Task-N` frames | yes | n/a |
+| `app.py:block:18` frame | yes | n/a |
+| Requests served during sample | 215 (0 errors) | — |
+
+Hottest stack (truncated in the middle to keep the root and the leaf visible):
+
+```
+tid:15868;<task>:Task-158:0;...;routing.py:run_endpoint_function:388;app.py:block:18 52
+tid:15868;<task>:Task-200:0;...;routing.py:run_endpoint_function:388;app.py:block:18 52
+```
+
+### What this proves
+
+1. A FastAPI service can be profiled **without changing its code**, and the folded file
+   attributes samples to individual **asyncio tasks** (`<task>:Task-158:0`).
+2. The blocking call is pinpointed to the **exact line**: `app.py:block:18`.
+3. Baseline error stays **below 1%** at 1 kHz (0.60% here, 0.94% on an earlier run), so
+   later error spikes are real, not noise.
+
+### Findings that affect the product (important)
+
+**F4 — `async_aware` must be the string `"running"` or `"all"`, not `True`.**
+`SampleProfiler.sample(..., async_aware=...)` forwards the value to
+`_get_stack_trace`, which only branches on `"running"` / `"all"`. Passing `True`
+falls through to **plain thread sampling without any error**. Also, async-aware
+requires `all_threads=False` and `mode=wall` (the CLI enforces both).
+*Consequence:* `pulse/agent/sampler.py` must pass the string and reject the illegal
+combination itself, not rely on the CLI.
+
+**F5 — Async-aware drops idle intervals: recorded rows < interval attempts.**
+4,999 attempts, 0.60% errors (≈30 failed), but only **2,911** samples were written
+(2,218 in a 4 s run, same ratio). `collector._iter_stacks` yields nothing when no task
+is *running* (the loop is parked in `epoll`), and that is not counted as an error.
+*Consequence:* in async mode the folded total is **not** the wall-clock budget. Derive
+duration from the interval count in C7 metadata, and let the UI show "samples", never
+"milliseconds". (This refines F1 rather than replacing it.)
+
+**F6 — Resolve the PID from the listening socket, not the launcher.**
+`psutil.net_connections(kind="inet")` → the PID with `status=LISTEN` on the target
+port is the process that accepts the attach. Killing the launcher alone can leave the
+server alive.
+*Consequence:* this is the algorithm for `pulse/agent/pid_resolver.py` (T1.2), and it
+also handles uvicorn's supervisor/child split.
+
+**F7 — A file existing is not success.**
+On the non-async target the sampler still writes `fallback.folded` — with **0 rows**.
+*Consequence:* the fallback detector must check row count (or error rate ≥ 99%), never
+"file exists". Never report an empty profile as a valid capture (ADR-006).
+
+---
+
 ## Status
 
 | Spike | Status | Evidence |
 |---|---|---|
 | T0.2 attach | ✅ | this file, `runs/spike_attach/busy.folded` |
-| T0.3 async-aware + FastAPI | ⬜ | |
+| T0.3 async-aware + FastAPI | ✅ | this file, `runs/spike_async/app.folded`, `runs/spike_async/fallback.folded` |
 | T0.4 `sys.monitoring` timing | ⬜ | earlier ad-hoc check measured 50.6 ms; script pending |
 | T0.5 `sys.remote_exec` | ⬜ | earlier ad-hoc check injected successfully; script pending |
 | T0.6 binary baseline for diff | ⬜ | |
