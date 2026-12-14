@@ -140,13 +140,69 @@ On the non-async target the sampler still writes `fallback.folded` — with **0 
 
 ---
 
+## T0.4 — `sys.monitoring` blocker timing ✅
+
+**Script:** `spikes/spike_monitoring.py` · **Target:** `spikes/_target_blocking.py` ·
+**Guard:** `tests/test_monitoring.py`
+
+```powershell
+.\.venv\Scripts\python.exe spikes\spike_monitoring.py
+.\.venv\Scripts\python.exe spikes\spike_monitoring.py --threshold 20 --runs 3
+```
+
+Events are enabled **per code object** (`set_local_events`), not process-wide.
+A segment opens on `PY_START`/`PY_RESUME` and closes on `PY_YIELD`/`PY_RETURN`/
+`PY_UNWIND`; a long segment means the event loop could not run.
+
+| Function | Segments | Total | Max segment | Verdict |
+|---|---|---|---|---|
+| `block` — `time.sleep(0.05)` inside `async def` | 2 | 101.3 ms | **50.6 ms** | flagged ≥ 20 ms |
+| `wait` — `await asyncio.sleep(0.05)` | 2 | 0.2 ms | **0.1 ms** | not flagged |
+| `burn` — ordinary CPU work | 1 | 4.0 ms | 4.0 ms | below threshold |
+
+### What this proves
+
+1. Blocking duration is measurable in-process at ~0.1 ms resolution: a 50 ms sleep is
+   reported as **50.6 ms**.
+2. Same wall time, opposite diagnosis: `wait` also takes 50 ms end-to-end, but its
+   segments are **0.1 ms** because `await` yields the loop.
+3. Per-code events keep the cost local — only the watched functions are instrumented.
+
+### Findings that affect the product (important)
+
+**F8 — Measure segments, not START→RETURN.**
+A naive `PY_START` → `PY_RETURN` timer reports `wait` as 50 ms and produces a **false
+blocker alert**. `await` emits `PY_YIELD`, so the only correct measure is the longest
+**uninterrupted** segment. `tests/test_monitoring.py` fails if `PY_YIELD` is removed
+from the event set — that is the regression to fear.
+
+**F9 — Callback signatures differ per event, and a raising callback gets disabled.**
+`PY_START`/`PY_RESUME` take `(code, offset)`; `PY_YIELD`/`PY_RETURN`/`PY_UNWIND` take a
+third argument. A `TypeError` inside a callback makes CPython disable that event for the
+rest of the program — silently (observed while building this spike). Callbacks must be
+total: no lookups that can raise, no logging that can block.
+
+**F10 — Monitoring says *when*, the sampler says *where*.**
+Monitoring gives duration but only a bytecode offset, not the blocking call site.
+The product alert (C6) is therefore a join: monitor detects `block >= 20 ms`, then a
+targeted stack dump from the sampler supplies `app.py:block:18`.
+*Consequence:* `pulse/agent/monitor.py` and `pulse/agent/sampler.py` are separate
+modules that must share the PID, not one module doing both.
+
+**F11 — Timing state must be per (code, thread) and re-entrant.**
+Recursion re-enters the same code object, so keep a **stack** of start times per
+`(code, thread_id)` and pop on close. A single dict slot silently mismeasures
+recursive or multi-threaded handlers.
+
+---
+
 ## Status
 
 | Spike | Status | Evidence |
 |---|---|---|
 | T0.2 attach | ✅ | this file, `runs/spike_attach/busy.folded` |
 | T0.3 async-aware + FastAPI | ✅ | this file, `runs/spike_async/app.folded`, `runs/spike_async/fallback.folded` |
-| T0.4 `sys.monitoring` timing | ⬜ | earlier ad-hoc check measured 50.6 ms; script pending |
+| T0.4 `sys.monitoring` timing | ✅ | this file, `spikes/spike_monitoring.py` output (50.6 ms) |
 | T0.5 `sys.remote_exec` | ⬜ | earlier ad-hoc check injected successfully; script pending |
 | T0.6 binary baseline for diff | ⬜ | |
 | T0.7 Rust toolchain | ⬜ | |
