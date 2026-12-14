@@ -196,6 +196,73 @@ recursive or multi-threaded handlers.
 
 ---
 
+## T0.5 — Inject code into a running process with `sys.remote_exec` ✅
+
+**Script:** `spikes/spike_remote_exec.py` · **Payload:** `spikes/_inject_marker.py`
+(baked with an absolute path) · **Guard:** `tests/test_remote_exec_template.py`
+
+```powershell
+.\.venv\Scripts\python.exe spikes\spike_remote_exec.py --show-gotcha
+.\.venv\Scripts\python.exe spikes\spike_remote_exec.py --pid <PID>
+```
+
+| Measurement | CPU-bound target (`_target_busy.py`) | Idle service (uvicorn, `/health`) |
+|---|---|---|
+| Marker written | yes | yes |
+| **Injection latency** | **2.2 – 2.6 s** | **66 ms** |
+| Thread that ran the payload | `MainThread` | `MainThread` |
+| Python in the target | 3.15.2 (same venv) | 3.15.2 (same venv) |
+| `has_monitoring` inside target | true | true |
+
+Marker written by the injected code:
+
+```json
+{ "pid": 11888, "thread": "MainThread", "python": "3.15.2",
+  "executable": "...\\.venv\\Scripts\\python.exe",
+  "has_monitoring": true, "timestamp": "2026-12-14T06:36:05Z" }
+```
+
+Gotcha demo (`--show-gotcha`) on the same target:
+
+```
+[gotcha] started marker written: yes
+[gotcha] finished marker written: NO
+[gotcha] PASS - it ran, then died silently at __file__
+```
+
+### What this proves
+
+1. Code executes **inside** a live, unmodified process; the target neither restarts nor
+   imports anything. `pulse/agent/inject.py` can install the blocker monitor this way.
+2. The payload runs on the **target's main thread**, so `sys.monitoring` registration
+   happens in the right thread.
+3. The same interpreter is in both processes (`3.15.2`, same venv) — the hard
+   prerequisite for attach was satisfied.
+
+### Findings that affect the product (important)
+
+**F12 — Injected scripts have no `__file__`, and the failure is silent.**
+The bad script wrote its `started` marker, then died at `path = __file__` with
+`NameError`; the caller never learns. Absolute paths must be **baked in** (string
+replacement) before injection. `tests/test_remote_exec_template.py` blocks a regression.
+
+**F13 — There is no completion callback.**
+`sys.remote_exec` returns immediately. The only handshake is a side effect: a marker
+file, a JSONL append or a socket. Every injection needs a **timeout**; “no marker yet”
+is not the same as “failed”.
+
+**F14 — Injection latency depends on the target reaching a safe point.**
+2.2–2.6 s against a tight CPU loop, **66 ms** against an idle event-loop service.
+*Consequence:* `pulse agent attach` should surface "injecting…" state and retry with a
+timeout (≥ 10 s), not block forever. A busy target is slow, not broken.
+
+**F15 — Same user + same 3.15.x is enforced by the OS/interpreter.**
+The marker records PID, interpreter and executable, so the profiler can *prove* the
+match instead of assuming it. A different Python minor version or user must be rejected
+before attempting injection.
+
+---
+
 ## Status
 
 | Spike | Status | Evidence |
@@ -203,7 +270,7 @@ recursive or multi-threaded handlers.
 | T0.2 attach | ✅ | this file, `runs/spike_attach/busy.folded` |
 | T0.3 async-aware + FastAPI | ✅ | this file, `runs/spike_async/app.folded`, `runs/spike_async/fallback.folded` |
 | T0.4 `sys.monitoring` timing | ✅ | this file, `spikes/spike_monitoring.py` output (50.6 ms) |
-| T0.5 `sys.remote_exec` | ⬜ | earlier ad-hoc check injected successfully; script pending |
+| T0.5 `sys.remote_exec` | ✅ | this file, marker JSON + `--show-gotcha` output |
 | T0.6 binary baseline for diff | ⬜ | |
 | T0.7 Rust toolchain | ⬜ | |
 
