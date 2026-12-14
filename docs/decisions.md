@@ -22,8 +22,9 @@ survive crashes and restarts, and let either side be tested or replaced on its o
 
 **ADR-004 — Binary snapshot is the diff source.**
 Decision: always record `samples.bin` alongside folded text.
-Why: the stdlib `--diff-flamegraph BASELINE` accepts a binary baseline only; folded
-input silently produces nothing. Verified on 2026-12-10.
+Why: the stdlib `--diff-flamegraph BASELINE` accepts a binary baseline only; a folded
+baseline fails the header check (`ValueError: Invalid magic number`) and writes no report.
+Verified on 2026-12-10 and re-confirmed in T0.6 (2026-12-14).
 
 **ADR-005 — Rust as a sidecar binary, not a PyO3 extension.**
 Decision: `rust/pulse_fold` reads stdin and writes JSON to stdout; Python calls it with

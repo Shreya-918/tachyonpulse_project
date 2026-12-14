@@ -263,7 +263,64 @@ before attempting injection.
 
 ---
 
-## Status
+## T0.6 — Differential flamegraph needs a **binary** baseline ✅
+
+**Script:** `spikes/spike_diff.py` · **Target:** `spikes/_target_diff.py` (`--heavy alpha`
+spends its time in `alpha`, `--heavy beta` in `beta`) · **Guard:** `tests/test_diff_report.py`
+
+```powershell
+.\.venv\Scripts\python.exe spikes\spike_diff.py --duration 3
+```
+
+The spike records `alpha` with `--binary`, then diffs a live `beta` capture against that
+file. Only the hot function changes between the two variants, so the diff has a known
+answer: `alpha` must get **cooler** and `beta` **hotter**.
+
+| Measurement | Result |
+|---|---|
+| Binary baseline | `baseline.bin`, **55,103 bytes** |
+| Diff report | `diff.html`, **632,421 bytes** |
+| `alpha` nodes with a delta | **2**, total `-1,763` samples (**cooler**) |
+| `beta` nodes with a delta | **2**, total `+1,767` samples (**hotter**) |
+| Right direction | ✅ `alpha` `2126 → 632` (−70.3%), `beta` `401 → 1800` (+348.9%) |
+| Folded baseline as input | **rejected**, exit code 1, no HTML |
+
+Folded-baseline failure (this is the useful part):
+
+```
+ValueError: Invalid magic number: 0x3a646974
+```
+
+`0x3a646974` is ASCII `"tid:"` — the diff reader checks the binary header before parsing
+anything, so a text profile never reaches the tree builder.
+
+### What this proves
+
+1. `attach --binary` produces a baseline that can be reused by a later `--diff-flamegraph`.
+2. The diff is real, not cosmetic: the two functions move in opposite directions by
+   hundreds of percent, which is exactly the regression/improvement signal the dashboard
+   has to render.
+3. The signal lives in the report's `EMBEDDED_DATA` JSON (`diff`, `diff_pct`,
+   `baseline`), so `pulse/engine/diff.py` can read numbers instead of scraping HTML.
+
+### Findings that affect the product (important)
+
+**F16 — Keep `samples.bin`, not just folded text.**
+A diff baseline must be **binary**; a folded profile fails the magic check and the diff
+exits with `ValueError` and writes no HTML. *Consequence:* this confirms ADR-004 — every
+session records `samples.bin` alongside the folded chunks, and the UI can only offer
+"compare to baseline" when that file exists. A session with folded output alone is
+**not** diffable.
+
+**F17 — Diff values are absolute deltas, and the sign is the meaning.**
+Each node carries `baseline`, `value`, `diff` (`value - baseline`) and `diff_pct`.
+Positive = more samples than the baseline (hotter/red); negative = fewer (cooler/blue).
+Because of F1/F5 the numbers are **samples**, never milliseconds. *Consequence:*
+`pulse/engine/diff.py` returns `(function, file, line, diff, diff_pct)` and the dashboard
+labels the axis "samples", with the capture's interval count as context.
+
+---
+
 
 | Spike | Status | Evidence |
 |---|---|---|
@@ -271,7 +328,7 @@ before attempting injection.
 | T0.3 async-aware + FastAPI | ✅ | this file, `runs/spike_async/app.folded`, `runs/spike_async/fallback.folded` |
 | T0.4 `sys.monitoring` timing | ✅ | this file, `spikes/spike_monitoring.py` output (50.6 ms) |
 | T0.5 `sys.remote_exec` | ✅ | this file, marker JSON + `--show-gotcha` output |
-| T0.6 binary baseline for diff | ⬜ | |
+| T0.6 binary baseline for diff | ✅ | this file, `runs/spike_diff/diff.html` (+1,767 / −1,763 deltas) |
 | T0.7 Rust toolchain | ⬜ | |
 
 `runs/` is gitignored; the numbers above are the record.
