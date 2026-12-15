@@ -1,0 +1,17 @@
+{
+  "id": "s_20261215T090000_20968",
+  "label": null,
+  "pid": 20968,
+  "captured_at": "2026-12-15T09:00:00Z",
+  "duration_s": 10.0,
+  "rate_hz": 1000,
+  "mode": "wall",
+  "async_aware": true,
+  "async_mode": "running",
+  "total_samples": 10000,
+  "folded": "runs/s_20261215T090000_20968/chunks/000001.folded",
+  "binary": "runs/s_20261215T090000_20968/samples.bin",
+  "git_sha": "6da1931",
+  "host": "shreya-win",
+  "python_version": "3.15.2"
+}

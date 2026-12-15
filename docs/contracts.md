@@ -2,6 +2,7 @@
 
 **Version:** 1.0
 **Frozen:** 2026-12-11
+**Reviewed:** 2026-12-15 (T0.8) — no changes; Week 0 evidence is in `docs/spike-report.md`
 **Status:** binding for all modules
 
 This file is the seam between the producer (`pulse.agent`) and the consumers

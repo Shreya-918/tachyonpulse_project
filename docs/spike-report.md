@@ -7,6 +7,42 @@ Reproduce any row with the commands shown.
 
 ---
 
+## Week 0 gate — complete ✅
+
+Machine: Windows AMD64 · Python **3.15.2** · rustc / cargo **1.100.1**
+(`stable-x86_64-pc-windows-msvc`) · FastAPI 0.167.0 · uvicorn 0.56.0 · pytest 9.2.0
+
+| Spike | Question it answered | Status |
+|---|---|---|
+| T0.2 | Can we attach to a live PID and get real stacks? | ✅ |
+| T0.3 | Does async-aware profiling work on a real FastAPI app? | ✅ |
+| T0.4 | Can `sys.monitoring` time a blocker without false positives? | ✅ |
+| T0.5 | Can injected code run inside the target? | ✅ |
+| T0.6 | What does the diff engine need as a baseline? | ✅ |
+| T0.7 | Can Rust build here and be called from Python? | ✅ |
+| T0.8 | Are contracts, ADRs and this report consistent? | ✅ |
+
+Gate checks: `pytest` **25 passed** · `ruff check` clean · `cargo test` 4/4 ·
+`cargo clippy -- -D warnings` clean · `rustfmt --check` clean.
+
+Reproduce the whole week:
+
+```powershell
+.\.venv\Scripts\python.exe spikes\spike_attach.py --duration 3
+.\.venv\Scripts\python.exe spikes\spike_async.py --duration 5
+.\.venv\Scripts\python.exe spikes\spike_monitoring.py
+.\.venv\Scripts\python.exe spikes\spike_remote_exec.py --show-gotcha
+.\.venv\Scripts\python.exe spikes\spike_diff.py --duration 3
+cargo build --release --manifest-path rust/pulse_fold/Cargo.toml
+.\.venv\Scripts\python.exe spikes\spike_rust.py
+```
+
+Frozen at this point: contracts **C0–C7 v1.0**, ADRs **001–008**, and the fixture shapes
+in `fixtures/contracts/`. Everything after Week 0 is product code written against these
+seams.
+
+---
+
 ## T0.2 — Attach to a live process and capture stacks ✅
 
 **Script:** `spikes/spike_attach.py` · **Target:** `spikes/_target_busy.py`
@@ -393,5 +429,6 @@ only establishes that the path is worth building.
 | T0.5 `sys.remote_exec` | ✅ | this file, marker JSON + `--show-gotcha` output |
 | T0.6 binary baseline for diff | ✅ | this file, `runs/spike_diff/diff.html` (+1,767 / −1,763 deltas) |
 | T0.7 Rust toolchain | ✅ | this file, `rust/pulse_fold` + `spikes/spike_rust.py` (5 M samples, 7× faster, byte-identical) |
+| T0.8 contracts + ADRs + report | ✅ | `docs/contracts.md` v1.0 · `docs/decisions.md` ADR-001–008 · `fixtures/contracts/` + 5 new guards |
 
 `runs/` is gitignored; the numbers above are the record.

@@ -1,0 +1,2 @@
+{"coro":"block","await_chain":["main","handle_request","block"],"blocked_ms":50.6,"threshold_ms":20,"file":"app.py","line":18,"ts":"2026-12-15T09:00:03Z","thread_id":3636,"task":"Task-30"}
+{"coro":"block","await_chain":["main","handle_request","block"],"blocked_ms":51.2,"threshold_ms":20,"file":"app.py","line":18,"ts":"2026-12-15T09:00:05Z","thread_id":3636,"task":"Task-41"}

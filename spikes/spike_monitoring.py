@@ -59,6 +59,9 @@ class BlockingMonitor:
 
     A segment opens on PY_START/PY_RESUME and closes on PY_YIELD/PY_RETURN/PY_UNWIND.
     Long segment = the event loop could not run = a blocker.
+
+    It selects the functions to watch, registers the callbacks, records start times,
+    computes segment durations and unregisters everything on close.
     """
 
     def __init__(self, codes: list[CodeType]) -> None:

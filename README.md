@@ -6,8 +6,9 @@ Attach to a running process by PID — no code changes, no restart — and see w
 goes across OS threads and asyncio tasks. Detects event-loop blockers, diffs two
 sessions, and streams a live flamegraph to a React dashboard.
 
-> Status: **Week 0/1 bootstrap**. Contracts are frozen; modules are implemented in
-> dependency order, one task at a time. See `docs/contracts.md` before writing any code.
+> Status: **Week 0 complete** — all 7 verification spikes green, contracts frozen at v1.0.
+> Week 1 (walking skeleton) starts at T1.1. See `docs/spike-report.md` for the measured
+> evidence and `docs/contracts.md` before writing any code.
 
 ---
 
@@ -44,7 +45,8 @@ The layers never import each other. See `docs/contracts.md`.
 
 - **Python 3.15.2** (the sampler is 3.15-only; 3.14 and below will not work)
 - Node.js 20+ (dashboard)
-- Rust toolchain (only for `rust/pulse_fold`)
+- Rust 1.85+ with the MSVC toolchain (optional: only `rust/pulse_fold`; `PULSE_RUST=0`
+  forces the Python path)
 - Windows, Linux or macOS
 
 ## Quickstart
@@ -56,8 +58,10 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 
 python -m pytest
-python -m pulse --help
+cargo build --release --manifest-path rust/pulse_fold/Cargo.toml   # optional
 ```
+
+The `pulse` CLI arrives with T1.3; until then run the spikes in `spikes/`.
 
 ## Repository layout
 
@@ -87,6 +91,7 @@ the layer boundaries in `docs/contracts.md` (C0).
 
 - `docs/contracts.md` — the frozen data formats (read this first)
 - `docs/decisions.md` — architecture decision log (cite in the viva)
+- `docs/spike-report.md` — Week 0 evidence: every measured number and finding
 - `docs/agent.md` — sampler engine task list
 - `docs/dashboard.md` — dashboard task list
 
