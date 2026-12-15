@@ -23,3 +23,18 @@ cargo build --release
 ```
 
 Binary path: `rust/pulse_fold/target/release/pulse_fold(.exe)`.
+
+Requires `rustup` with the `stable-x86_64-pc-windows-msvc` toolchain (plus the MSVC
+build tools that Visual Studio provides). `rust/**/target/` is gitignored; `Cargo.lock`
+is committed because this is a binary, not a library.
+
+## Status
+
+| Command | State |
+|---|---|
+| `tree` | implemented (T0.7) — C2 folded in, C3 tree out |
+| `--version` | implemented (T0.7) |
+| `diff` | planned (T3.4) — diff trees are built in Python first (T3.2) |
+
+Exit codes: `0` success, `2` bad input (line number on stderr), never a partial tree on
+stdout.

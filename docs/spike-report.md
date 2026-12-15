@@ -321,6 +321,69 @@ labels the axis "samples", with the capture's interval count as context.
 
 ---
 
+## T0.7 — Rust sidecar builds and speaks C2 → C3 ✅
+
+**Crate:** `rust/pulse_fold` · **Script:** `spikes/spike_rust.py` ·
+**Python reference:** `spikes/_fold_reference.py` · **Guard:** `tests/test_rust_fold.py`
+
+```powershell
+cargo build --release --manifest-path rust/pulse_fold/Cargo.toml
+.\.venv\Scripts\python.exe spikes\spike_rust.py
+```
+
+A standalone binary, not a PyO3 extension (ADR-005). Python runs
+`pulse_fold tree` with folded lines on **bytes** stdin and parses one JSON document from
+stdout. The spike compares the result with an independent Python implementation of the
+same contract.
+
+| Measurement | Result |
+|---|---|
+| Toolchain | `rustc` / `cargo` **1.100.1**, host `x86_64-pc-windows-msvc` |
+| Release build | **21 s**, 11 crates (serde, serde_json), LTO on |
+| Binary | `pulse_fold.exe`, **153,088 bytes** |
+| Cargo unit tests | **4/4** (sort order, CRLF/blank lines, bad count, empty frame) |
+| Fixture (`tiny_uvicorn.folded`) | root `4063`, 3 children, **byte-identical** to Python |
+| Empty input | valid empty tree (`value: 0`), exit 0 |
+| Bad count | exit **2**, stdout **empty**, `line 1: count is not a positive integer: "nope"` |
+| Large input | 200,000 rows · **5,000,000 samples** · 12.4 MB |
+| Rust fold | **1.1 – 1.3 s** → **4.0 – 4.5 M samples/s** |
+| Python reference | 7.5 – 7.8 s → **5.8 – 7.1× slower** |
+| Parity on 5 M samples | **identical tree** (bytes) |
+
+### What this proves
+
+1. The Rust toolchain and the MSVC linker work on this machine; a clean `cargo build
+   --release` is the whole setup.
+2. Python can call the accelerator through `subprocess` with no ABI coupling, which is
+   exactly the T3.4/T3.5 integration path.
+3. The Rust tree equals the Python tree **byte for byte** on the real fixture and on a
+   5 M-sample input — including child sort order and leaf `children: []`.
+4. Failure is loud: exit 2, empty stdout, one stderr line naming the input line.
+
+### Findings that affect the product (important)
+
+**F18 — Byte-identity needs four decisions, not "just JSON".**
+Both sides must (a) keep field order `name`, `value`, `children`; (b) use compact
+separators; (c) not ASCII-escape non-ASCII file names (`ensure_ascii=False`); and (d) pass
+**bytes**, not `text=True`. On Windows, text mode decodes with the locale codec (cp1252)
+and silently mangles a non-ASCII path. *Consequence:* `pulse/engine/diff.py` and the Rust
+adapter call the binary with `input=<bytes>` and compare bytes, and the guard test fails
+if the shape drifts.
+
+**F19 — Serialize the tree only after the whole input parses.**
+Writing as we go would leave a half-written JSON document after a bad line, and the
+dashboard would try to render it. `run_tree` builds the full tree, then writes once.
+*Consequence:* exit codes are meaningful — `0` success, `2` bad input (with a line number
+on stderr), and the Python caller treats non-zero as "no tree", never as "partial tree".
+
+**Note on the speed number.** The 1.1 s includes process start, 12.4 MB of stdin and JSON
+encoding, so it is an upper bound, not a fold-only figure. T3.5 must report fold-only
+time and the 5 M-sample gate on the same machine before quoting a speedup; this spike
+only establishes that the path is worth building.
+
+---
+
+## Status
 
 | Spike | Status | Evidence |
 |---|---|---|
@@ -329,6 +392,6 @@ labels the axis "samples", with the capture's interval count as context.
 | T0.4 `sys.monitoring` timing | ✅ | this file, `spikes/spike_monitoring.py` output (50.6 ms) |
 | T0.5 `sys.remote_exec` | ✅ | this file, marker JSON + `--show-gotcha` output |
 | T0.6 binary baseline for diff | ✅ | this file, `runs/spike_diff/diff.html` (+1,767 / −1,763 deltas) |
-| T0.7 Rust toolchain | ⬜ | |
+| T0.7 Rust toolchain | ✅ | this file, `rust/pulse_fold` + `spikes/spike_rust.py` (5 M samples, 7× faster, byte-identical) |
 
 `runs/` is gitignored; the numbers above are the record.

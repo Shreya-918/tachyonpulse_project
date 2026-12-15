@@ -26,11 +26,13 @@ Why: the stdlib `--diff-flamegraph BASELINE` accepts a binary baseline only; a f
 baseline fails the header check (`ValueError: Invalid magic number`) and writes no report.
 Verified on 2026-12-10 and re-confirmed in T0.6 (2026-12-14).
 
-**ADR-005 — Rust as a sidecar binary, not a PyO3 extension.**
+**ADR-005 - Rust as a sidecar binary, not a PyO3 extension.**
 Decision: `rust/pulse_fold` reads stdin and writes JSON to stdout; Python calls it with
 `subprocess`. `PULSE_RUST=0` forces the Python path.
 Why: no ABI/MSVC coupling, trivially debuggable, and the demo cannot die if the build
 breaks. Still satisfies the "Python + Rust" requirement.
+Verified (T0.7, 2026-12-15): 153 KB release binary, byte-identical C3 output vs Python,
+4.0-4.5 M samples/s on 5 M samples (5.8-7.1x the Python reference, subprocess included).
 
 **ADR-006 — Auto-fallback when async-aware profiling fails.**
 Decision: detect whether the target has a running event loop; if not, sample threads
