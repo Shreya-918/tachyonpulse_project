@@ -4,8 +4,8 @@ This is the only module allowed to import from every layer (contracts.md C0). Th
 dashboard starts through `pulse.server.__main__.run`, delegated from the `serve`
 subcommand.
 
-Week 0/1 status: argument surface only. Behaviour is added in T1.3 (`attach`),
-T2.x (`stream`, blocker injection) and T3.x (`dump`).
+Status: `attach` resolves the target and creates the session directory (T1.2/T1.3);
+sampling is wired in T1.4. `stream`, `dump` and `diff` gain behaviour in T2.x/T3.x.
 """
 from __future__ import annotations
 
@@ -24,10 +24,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     attach = sub.add_parser("attach", help="attach to a running PID and record a profile")
-    attach.add_argument("--pid", type=int, help="target PID")
-    attach.add_argument("--port", type=int, help="resolve the PID listening on this port")
+    target = attach.add_mutually_exclusive_group(required=True)
+    target.add_argument("--pid", type=int, help="target PID (a launcher PID is resolved)")
+    target.add_argument("--port", type=int, help="resolve the PID listening on this port")
     attach.add_argument("--rate", type=int, default=1000, help="samples per second (default 1000)")
-    attach.add_argument("--duration", type=float, default=10.0, help="seconds to profile")
+    attach.add_argument("-d", "--duration", type=float, default=10.0, help="seconds to profile")
     attach.add_argument(
         "--mode",
         choices=("wall", "cpu", "gil", "exception"),
@@ -41,7 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
         default="running",
         help="which tasks to include with --async-aware",
     )
-    attach.add_argument("--out", default=None, help="output directory (default runs/<id>)")
+    attach.add_argument(
+        "--out", default=None, help="parent directory for the run (default: runs)"
+    )
 
     stream = sub.add_parser("stream", help="sample continuously and write 2s chunk files")
     stream.add_argument("--pid", type=int)
@@ -56,6 +59,10 @@ def build_parser() -> argparse.ArgumentParser:
     dump.add_argument("--async-aware", action="store_true")
     dump.add_argument("--out", default=None)
 
+    diff = sub.add_parser("diff", help="diff two recorded sessions")
+    diff.add_argument("--baseline", required=True, help="earlier session directory")
+    diff.add_argument("--current", required=True, help="later session directory")
+
     serve = sub.add_parser("serve", help="run the dashboard backend")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8050)
@@ -63,8 +70,42 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _attach(args: argparse.Namespace) -> int:
+    from pulse.agent.pid_resolver import PidResolverError, resolve
+    from pulse.agent.session import Session, SessionError
+
+    try:
+        target = resolve(pid=args.pid, port=args.port)
+    except (PidResolverError, ValueError) as exc:
+        print(f"pulse attach: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        session = Session.create(
+            target.pid,
+            rate_hz=args.rate,
+            mode=args.mode,
+            duration_s=args.duration,
+            async_aware=args.async_aware,
+            async_mode=args.async_mode,
+            out_root=args.out,
+        )
+    except (SessionError, ValueError) as exc:
+        print(f"pulse attach: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"target   {target.summary()}")
+    print(f"session  {session.id}")
+    print(f"manifest {session.manifest_path}")
+    print("sampling not wired yet (T1.4): session directory created.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "attach":
+        return _attach(args)
 
     if args.command == "serve":
         try:
