@@ -111,22 +111,35 @@ def test_attach_by_port_creates_session(server, tmp_path, capsys) -> None:
     assert (run_dir / "chunks").is_dir()
     assert manifest["folded"].endswith(f"{run_dir.name}/chunks/000001.folded")
     assert manifest["binary"].endswith(f"{run_dir.name}/samples.bin")
+    assert manifest["status"] == "complete"
+    assert manifest["total_samples"] > 0
+
+    folded = run_dir / "chunks" / "000001.folded"
+    binary = run_dir / "samples.bin"
+    assert folded.stat().st_size > 0
+    assert binary.stat().st_size > 0
+    assert folded.read_text(encoding="utf-8").strip()
 
     out = capsys.readouterr().out
     assert f"session  {run_dir.name}" in out
     assert "target   pid " in out
     assert "listening on port" in out
+    assert "capture  wall" in out
+    assert "samples  " in out
+    assert "folded   " in out
+    assert "binary   " in out
 
 
 def test_attach_by_pid_creates_session(server, tmp_path) -> None:
     _, proc = server
-    assert main(["attach", "--pid", str(proc.pid), "--out", str(tmp_path)]) == 0
+    assert main(["attach", "--pid", str(proc.pid), "-d", "1", "--out", str(tmp_path)]) == 0
 
     manifests = list(tmp_path.glob("*/session.json"))
     assert len(manifests) == 1
     manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
     assert manifest["pid"] != 0
-    assert manifest["duration_s"] == 10.0
+    assert manifest["duration_s"] == 1.0
+    assert manifest["total_samples"] > 0
 
 
 def test_attach_unknown_port_fails_without_creating_anything(tmp_path, capsys) -> None:
@@ -140,9 +153,10 @@ def test_attach_unknown_port_fails_without_creating_anything(tmp_path, capsys) -
 
 def test_attach_async_flags_are_recorded(server, tmp_path) -> None:
     port, _ = server
-    args = ["attach", "--port", str(port), "--async-aware", "--async-mode", "all"]
+    args = ["attach", "--port", str(port), "-d", "1", "--async-aware", "--async-mode", "all"]
     assert main([*args, "--out", str(tmp_path)]) == 0
 
     manifest = json.loads(next(tmp_path.glob("*/session.json")).read_text(encoding="utf-8"))
     assert manifest["async_aware"] is True
     assert manifest["async_mode"] == "all"
+    assert manifest["total_samples"] > 0

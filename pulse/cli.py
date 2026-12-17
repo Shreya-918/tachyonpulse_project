@@ -4,8 +4,9 @@ This is the only module allowed to import from every layer (contracts.md C0). Th
 dashboard starts through `pulse.server.__main__.run`, delegated from the `serve`
 subcommand.
 
-Status: `attach` resolves the target and creates the session directory (T1.2/T1.3);
-sampling is wired in T1.4. `stream`, `dump` and `diff` gain behaviour in T2.x/T3.x.
+Status: `attach` resolves the target, creates the session directory (T1.2/T1.3) and
+records one sampling pass into the C1 layout (T1.4). `stream`, `dump` and `diff` gain
+behaviour in T2.x/T3.x.
 """
 from __future__ import annotations
 
@@ -72,6 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _attach(args: argparse.Namespace) -> int:
     from pulse.agent.pid_resolver import PidResolverError, resolve
+    from pulse.agent.sampler import Sampler, SamplerError
     from pulse.agent.session import Session, SessionError
 
     try:
@@ -97,7 +99,37 @@ def _attach(args: argparse.Namespace) -> int:
     print(f"target   {target.summary()}")
     print(f"session  {session.id}")
     print(f"manifest {session.manifest_path}")
-    print("sampling not wired yet (T1.4): session directory created.")
+
+    try:
+        sampler = Sampler(
+            target.pid,
+            folded_path=session.folded_path(1),
+            binary_path=session.binary_path,
+            rate_hz=session.rate_hz,
+            mode=session.mode,
+            all_threads=not session.async_aware,
+            async_aware=session.async_aware,
+            async_mode=session.async_mode or "running",
+            duration_s=session.duration_s,
+        )
+        result = sampler.run()
+    except (SamplerError, ValueError) as exc:
+        session.finish(0, status="failed")
+        print(f"pulse attach: {exc}", file=sys.stderr)
+        return 1
+
+    if result.samples == 0:
+        session.finish(0, status="empty")
+        print(
+            "pulse attach: no samples captured "
+            f"({result.errors} errors, {result.error_rate_pct:.2f}%); "
+            "the target may have exited or returned no stacks.",
+            file=sys.stderr,
+        )
+        return 1
+
+    session.finish(result.samples)
+    print(result.summary())
     return 0
 
 
