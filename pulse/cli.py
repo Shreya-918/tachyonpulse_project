@@ -48,12 +48,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     stream = sub.add_parser("stream", help="sample continuously and write 2s chunk files")
-    stream.add_argument("--pid", type=int)
-    stream.add_argument("--port", type=int)
+    target = stream.add_mutually_exclusive_group(required=True)
+    target.add_argument("--pid", type=int, help="target PID (a launcher PID is resolved)")
+    target.add_argument("--port", type=int, help="resolve the PID listening on this port")
     stream.add_argument("--rate", type=int, default=1000)
     stream.add_argument("--interval", type=float, default=2.0, help="chunk window in seconds")
+    stream.add_argument(
+        "-d",
+        "--duration",
+        type=float,
+        default=None,
+        help="stop after N seconds (default: until Ctrl+C)",
+    )
+    stream.add_argument(
+        "--mode",
+        choices=("wall", "cpu", "gil", "exception"),
+        default="wall",
+        help="sampling mode (default wall)",
+    )
     stream.add_argument("--async-aware", action="store_true")
-    stream.add_argument("--out", default="runs")
+    stream.add_argument(
+        "--async-mode",
+        choices=("running", "all"),
+        default="running",
+        help="which tasks to include with --async-aware",
+    )
+    stream.add_argument("--out", default="runs", help="parent directory for the run")
 
     dump = sub.add_parser("dump", help="one-shot dump of a running PID's stacks")
     dump.add_argument("--pid", type=int, required=True)
@@ -133,11 +153,77 @@ def _attach(args: argparse.Namespace) -> int:
     return 0
 
 
+def _stream(args: argparse.Namespace) -> int:
+    from pulse.agent.pid_resolver import PidResolverError, resolve
+    from pulse.agent.sampler import Sampler, SamplerError
+    from pulse.agent.session import Session, SessionError
+
+    try:
+        target = resolve(pid=args.pid, port=args.port)
+    except (PidResolverError, ValueError) as exc:
+        print(f"pulse stream: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        session = Session.create(
+            target.pid,
+            rate_hz=args.rate,
+            mode=args.mode,
+            duration_s=args.duration or 0.0,
+            async_aware=args.async_aware,
+            async_mode=args.async_mode,
+            out_root=args.out,
+        )
+    except (SessionError, ValueError) as exc:
+        print(f"pulse stream: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"target   {target.summary()}")
+    print(f"session  {session.id}")
+    print(f"manifest {session.manifest_path}")
+    print(f"chunks   {session.chunk_dir} every {args.interval:g}s")
+
+    try:
+        sampler = Sampler(
+            target.pid,
+            folded_path=session.folded_path(1),
+            binary_path=session.binary_path,
+            rate_hz=session.rate_hz,
+            mode=session.mode,
+            all_threads=not session.async_aware,
+            async_aware=session.async_aware,
+            async_mode=session.async_mode or "running",
+            duration_s=args.duration,
+            chunk_interval_s=args.interval,
+        )
+        result = sampler.run()
+    except (SamplerError, ValueError) as exc:
+        session.finish(0, status="failed")
+        print(f"pulse stream: {exc}", file=sys.stderr)
+        return 1
+
+    if result.samples == 0:
+        session.finish(0, status="empty")
+        print(
+            "pulse stream: no samples captured "
+            f"({result.errors} errors, {result.error_rate_pct:.2f}%).",
+            file=sys.stderr,
+        )
+        return 1
+
+    session.finish(result.samples)
+    print(result.summary())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     if args.command == "attach":
         return _attach(args)
+
+    if args.command == "stream":
+        return _stream(args)
 
     if args.command == "serve":
         try:

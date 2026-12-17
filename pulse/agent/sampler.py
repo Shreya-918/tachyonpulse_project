@@ -31,6 +31,8 @@ from profiling.sampling.constants import (
 from profiling.sampling.sample import SampleProfiler
 from typing import Self
 
+from pulse.agent.chunks import ChunkInfo, ChunkWriter
+
 MODE_CONSTANTS = {
     "wall": PROFILING_MODE_WALL,
     "cpu": PROFILING_MODE_CPU,
@@ -76,6 +78,7 @@ class SamplerResult:
     folded_bytes: int
     binary_bytes: int
     fallback: bool = False
+    chunks: tuple[ChunkInfo, ...] = ()
 
     def summary(self) -> str:
         scope = "async-aware " + (self.async_mode or "running")
@@ -88,12 +91,24 @@ class SamplerResult:
                 f"({self.sample_rate_hz:.1f} Hz), {self.errors} errors "
                 f"({self.error_rate_pct:.2f}%), missed {self.missed_pct:.2f}%"
             ),
-            (
-                f"folded   {self.folded_path} ({self.folded_lines} stacks, "
-                f"{self.folded_bytes} bytes)"
-            ),
             f"binary   {self.binary_path} ({self.binary_bytes} bytes)",
         ]
+        if self.chunks:
+            lines.insert(
+                2,
+                (
+                    f"chunks   {len(self.chunks)} files in {self.folded_path.parent} "
+                    f"({self.folded_lines} stacks, {self.folded_bytes} bytes)"
+                ),
+            )
+        else:
+            lines.insert(
+                2,
+                (
+                    f"folded   {self.folded_path} ({self.folded_lines} stacks, "
+                    f"{self.folded_bytes} bytes)"
+                ),
+            )
         if self.fallback:
             lines.append("fallback thread sampling was used (target has no async tasks)")
         return "\n".join(lines)
@@ -124,7 +139,7 @@ class _TeeCollector:
 
     def __init__(
         self,
-        folded: CollapsedStackCollector,
+        folded: CollapsedStackCollector | ChunkWriter,
         binary: BinaryCollector,
         *,
         async_aware: bool = False,
@@ -203,6 +218,7 @@ class Sampler:
         async_aware: bool = False,
         async_mode: str = "running",
         duration_s: float | None = None,
+        chunk_interval_s: float | None = None,
         native: bool = False,
         gc: bool = True,
     ) -> None:
@@ -227,6 +243,10 @@ class Sampler:
                 raise ValueError("async_aware=True requires gc=True")
         if duration_s is not None and duration_s <= 0:
             raise ValueError(f"duration_s must be > 0 or None, got {duration_s!r}")
+        if chunk_interval_s is not None and chunk_interval_s <= 0:
+            raise ValueError(
+                f"chunk_interval_s must be > 0 or None, got {chunk_interval_s!r}"
+            )
 
         self.pid = pid
         self.rate_hz = rate_hz
@@ -237,6 +257,7 @@ class Sampler:
         self.async_aware = bool(async_aware)
         self.async_mode = async_mode if async_aware else None
         self.duration_s = duration_s
+        self.chunk_interval_s = chunk_interval_s
         self.native = bool(native)
         self.gc = bool(gc)
         self.folded_path = Path(folded_path)
@@ -250,6 +271,7 @@ class Sampler:
         self._tee: _TeeCollector | None = None
         self._error: BaseException | None = None
         self._result: SamplerResult | None = None
+        self._chunks: tuple[ChunkInfo, ...] = ()
 
     # ---- lifecycle --------------------------------------------------------
     def start(self) -> None:
@@ -259,6 +281,7 @@ class Sampler:
         self._ready.clear()
         self._error = None
         self._result = None
+        self._chunks = ()
         self._thread = threading.Thread(
             target=self._sample,
             name=f"pulse-sampler-{self.pid}",
@@ -299,8 +322,15 @@ class Sampler:
             self.duration_s = duration_s
         self.start()
         if self._thread is not None:
-            timeout = 30.0 + (self.duration_s or 0.0)
-            self._thread.join(timeout=timeout)
+            if self.duration_s is None:
+                # Open-ended capture: run until Ctrl+C (or another thread calls stop()).
+                try:
+                    while self._thread is not None and self._thread.is_alive():
+                        self._thread.join(timeout=0.5)
+                except KeyboardInterrupt:
+                    pass
+            else:
+                self._thread.join(timeout=30.0 + self.duration_s)
         return self.stop()
 
     def __enter__(self) -> Self:
@@ -324,13 +354,23 @@ class Sampler:
                 raise SamplerError(f"cannot create output directory {path.parent}: {exc}") from exc
 
     def _sample(self) -> None:
-        folded: CollapsedStackCollector | None = None
+        folded: CollapsedStackCollector | ChunkWriter | None = None
         binary: BinaryCollector | None = None
         profiler: SampleProfiler | None = None
+        ticker: threading.Thread | None = None
+        stop_ticker = threading.Event()
         started = time.perf_counter()
         try:
             try:
-                folded = CollapsedStackCollector(self.interval_usec)
+                if self.chunk_interval_s is None:
+                    folded = CollapsedStackCollector(self.interval_usec)
+                else:
+                    folded = ChunkWriter(
+                        self.folded_path.parent,
+                        interval_s=self.chunk_interval_s,
+                        rate_hz=self.rate_hz,
+                        async_aware=self.async_aware,
+                    )
                 binary = BinaryCollector(
                     str(self.binary_path),
                     self.interval_usec,
@@ -359,6 +399,14 @@ class Sampler:
 
             self._ready.set()
             started = time.perf_counter()
+            if isinstance(folded, ChunkWriter):
+                ticker = threading.Thread(
+                    target=self._rotate_loop,
+                    args=(folded, stop_ticker),
+                    name=f"pulse-chunks-{self.pid}",
+                    daemon=True,
+                )
+                ticker.start()
             try:
                 profiler.sample(tee, self.duration_s, async_aware=self._async_argument)
             except (Exception, SystemExit) as exc:  # noqa: BLE001 - forwarded to stop()
@@ -366,6 +414,9 @@ class Sampler:
             elapsed = time.perf_counter() - started
 
             export_error: Exception | None = None
+            stop_ticker.set()
+            if ticker is not None:
+                ticker.join(timeout=5.0)
             try:
                 binary.export()
                 folded.export(str(self.folded_path))
@@ -373,10 +424,17 @@ class Sampler:
                 export_error = exc
             if export_error is not None and self._error is None:
                 self._error = export_error
+            if isinstance(folded, ChunkWriter):
+                self._chunks = folded.chunks
 
             self._result = self._build_result(tee, elapsed)
         finally:
             self._ready.set()
+
+    @staticmethod
+    def _rotate_loop(writer: ChunkWriter, stop: threading.Event) -> None:
+        while not stop.wait(0.1):
+            writer.rotate_if_due()
 
     def _cleanup_failed_start(self, binary: BinaryCollector | None) -> None:
         if binary is not None:
@@ -400,10 +458,16 @@ class Sampler:
             error_rate = (tee.errors / attempts * 100.0) if attempts else 0.0
         missed = stats.get("missed_pct", 0.0)
 
+        chunks = self._chunks
+        folded_paths = [chunk.folded_path for chunk in chunks] or [self.folded_path]
         folded_lines = 0
-        if self.folded_path.exists():
-            with self.folded_path.open(encoding="utf-8", errors="surrogatepass") as handle:
-                folded_lines = sum(1 for line in handle if line.strip())
+        folded_bytes = 0
+        for path in folded_paths:
+            if not path.exists():
+                continue
+            folded_bytes += path.stat().st_size
+            with path.open(encoding="utf-8", errors="surrogatepass") as handle:
+                folded_lines += sum(1 for line in handle if line.strip())
         return SamplerResult(
             pid=self.pid,
             mode=self.mode,
@@ -422,6 +486,7 @@ class Sampler:
             folded_path=self.folded_path,
             binary_path=self.binary_path,
             folded_lines=folded_lines,
-            folded_bytes=self.folded_path.stat().st_size if self.folded_path.exists() else 0,
+            folded_bytes=folded_bytes,
             binary_bytes=self.binary_path.stat().st_size if self.binary_path.exists() else 0,
+            chunks=chunks,
         )
