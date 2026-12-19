@@ -94,6 +94,7 @@ the layer boundaries in `docs/contracts.md` (C0).
 - `docs/spike-report.md` — Week 0 evidence: every measured number and finding
 - `docs/agent.md` — sampler engine task list
 - `docs/dashboard.md` — dashboard task list
+- `docs/third-party.md` — licenses for vendored report assets
 
 ## Known platform limits
 
