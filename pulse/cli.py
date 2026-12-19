@@ -43,6 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="running",
         help="which tasks to include with --async-aware",
     )
+    attach.add_argument("--label", choices=("A", "B"), default=None, help="diff label A/B")
     attach.add_argument(
         "--out", default=None, help="parent directory for the run (default: runs)"
     )
@@ -73,6 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="running",
         help="which tasks to include with --async-aware",
     )
+    stream.add_argument("--label", choices=("A", "B"), default=None, help="diff label A/B")
     stream.add_argument("--out", default="runs", help="parent directory for the run")
 
     dump = sub.add_parser("dump", help="one-shot dump of a running PID's stacks")
@@ -110,6 +112,7 @@ def _attach(args: argparse.Namespace) -> int:
             duration_s=args.duration,
             async_aware=args.async_aware,
             async_mode=args.async_mode,
+            label=args.label,
             out_root=args.out,
         )
     except (SessionError, ValueError) as exc:
@@ -172,6 +175,7 @@ def _stream(args: argparse.Namespace) -> int:
             duration_s=args.duration or 0.0,
             async_aware=args.async_aware,
             async_mode=args.async_mode,
+            label=args.label,
             out_root=args.out,
         )
     except (SessionError, ValueError) as exc:
