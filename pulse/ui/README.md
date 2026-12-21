@@ -1,25 +1,54 @@
-# Dashboard (React + d3-flame-graph)
+# TachyonPulse Dashboard (React + d3-flame-graph)
 
-Scaffolded in task F4, once the static flamegraph (F3) works.
+Vite + React 19 dashboard for live captures served by `pulse serve`.
 
-Planned structure:
+## Run locally
+
+```powershell
+# terminal 1: backend on http://127.0.0.1:8050
+python -m pulse serve --port 8050
+
+# terminal 2: Vite dev server on http://127.0.0.1:5173
+cd pulse/ui
+npm install
+npm run dev
+```
+
+The dev server proxies `/api`, `/health`, and `/ws` to `http://127.0.0.1:8050`
+(override with `PULSE_BACKEND_URL`). Point the built bundle at another backend with
+`VITE_API_BASE` and `VITE_WS_BASE`.
+
+```powershell
+npm test         # vitest + testing-library (14 tests)
+npm run build    # production bundle in pulse/ui/dist/
+```
+
+## Structure
 
 ```
 src/
   main.jsx
   App.jsx
-  api/client.js          # REST + WS client
-  hooks/useStream.js     # subscribe/reconnect logic
-  components/FlameGraph.jsx
-  components/DiffView.jsx
-  components/Alerts.jsx
-  components/SessionPicker.jsx
-  components/SearchBar.jsx
+  styles.css
+  api/client.js                     # REST + WS URL helpers
+  hooks/useFlamegraphSocket.js      # C4 subscribe/reconnect/heartbeat hook
+  components/SessionPicker.jsx      # session dropdown + manifest facts
+  components/StatsBar.jsx           # seq, samples, rate, errors, badges
+  components/FlameGraph.jsx         # d3-flame-graph wrapper
 ```
 
-Rules:
+## Behaviour
 
-- The UI never reads files directly; it talks to the FastAPI backend over HTTP/WS.
-- Render only what the backend sends (C3 tree, C4 messages). No mock data in `main`.
-- Fixture data is allowed during development, but it must be served by the backend and
-  clearly labelled — never hard-coded into components that also run in the demo.
+- Talks only to the FastAPI backend over HTTP and `WS /ws/stream`; it never reads run
+  files directly.
+- Renders only C3 trees and C4 messages from the backend. Tests use a fake socket and
+  `fetch`, never mock data in the running app.
+- The WebSocket hook subscribes to the selected session, reconnects with capped
+  exponential backoff, and re-subscribes when the session changes.
+- The stats bar shows stream state, sequence, samples, rate, errors, capture time,
+  heartbeat, the async-aware badge, and the C7 fallback badge when present.
+- Loading, empty (no sessions / no samples yet), and stream-error states are explicit;
+  a later stream error keeps the last flamegraph visible.
+- Clicking a frame shows its name and sample count below the graph.
+
+Future tasks add diff view, alerts, search/filter UI, hung-process viewer, and export.
