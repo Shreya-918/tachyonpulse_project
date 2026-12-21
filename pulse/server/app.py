@@ -28,7 +28,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any, Literal, Self
 
-from fastapi import FastAPI, HTTPException, Response, status
+from fastapi import FastAPI, HTTPException, Response, WebSocket, status
 from pydantic import (
     AliasChoices,
     BaseModel,
@@ -41,6 +41,7 @@ from pydantic import (
 from pulse import __version__
 from pulse.engine.folded import FoldedParseError, parse_file
 from pulse.engine.tree import TreeNode, build_tree
+from pulse.server.ws import DEFAULT_HEARTBEAT_S, StreamHub, StreamSnapshot
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SESSION_ID_RE = re.compile(r"^s_\d{8}T\d{6}_\d+$")
@@ -126,6 +127,12 @@ class TreeNodeModel(BaseModel):
 
 
 TreeNodeModel.model_rebuild()
+
+
+def _non_negative_int(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
 
 
 class SessionManager:
@@ -355,6 +362,54 @@ class SessionManager:
         except FoldedParseError as exc:
             raise SessionStoreError(f"cannot build tree for {session_id}: {exc}") from exc
 
+    def stream_snapshot(self, session_id: str) -> StreamSnapshot:
+        """Read one consistent-enough live snapshot for the WebSocket hub."""
+        with self._lock:
+            run_dir = self._run_dir(session_id)
+            manifest = self._load_manifest(run_dir)
+            chunk_dir = run_dir / "chunks"
+            folded_paths = sorted(chunk_dir.glob("*.folded")) if chunk_dir.is_dir() else []
+            meta_paths = sorted(chunk_dir.glob("*.json")) if chunk_dir.is_dir() else []
+
+        try:
+            stacks = itertools.chain.from_iterable(
+                parse_file(path) for path in folded_paths
+            )
+            tree = build_tree(stacks)
+        except FoldedParseError as exc:
+            raise SessionStoreError(f"cannot build tree for {session_id}: {exc}") from exc
+
+        samples = 0
+        errors = 0
+        rate_hz = manifest["rate_hz"]
+        for path in meta_paths:
+            try:
+                chunk = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(chunk, dict):
+                continue
+            samples += _non_negative_int(chunk.get("samples"))
+            errors += _non_negative_int(chunk.get("errors"))
+            chunk_rate = _non_negative_int(chunk.get("rate_hz"))
+            if chunk_rate:
+                rate_hz = chunk_rate
+
+        if not samples:
+            samples = tree["value"] or _non_negative_int(manifest.get("total_samples"))
+        meta = {
+            "samples": samples,
+            "rate_hz": rate_hz,
+            "errors": errors,
+            "captured_at": manifest["captured_at"],
+        }
+        return StreamSnapshot(
+            tree=tree,
+            meta=meta,
+            pid=manifest["pid"],
+            status=manifest["status"],
+        )
+
     def shutdown(self) -> None:
         with self._lock:
             for proc in list(self._processes.values()):
@@ -366,17 +421,20 @@ def create_app(
     runs_root: str | Path | None = None,
     *,
     manager: SessionManager | None = None,
+    heartbeat_s: float = DEFAULT_HEARTBEAT_S,
 ) -> FastAPI:
     """Build the FastAPI application; tests can point it at a temporary runs root."""
     store = manager or SessionManager(
         Path(runs_root) if runs_root is not None else PROJECT_ROOT / "runs"
     )
+    hub = StreamHub(store, heartbeat_s=heartbeat_s)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         try:
             yield
         finally:
+            await application.state.stream.shutdown()
             application.state.sessions.shutdown()
 
     application = FastAPI(
@@ -385,6 +443,7 @@ def create_app(
         lifespan=lifespan,
     )
     application.state.sessions = store
+    application.state.stream = hub
 
     def sessions() -> SessionManager:
         return application.state.sessions
@@ -440,6 +499,10 @@ def create_app(
             raise HTTPException(status_code=404, detail="session not found") from exc
         except SessionStoreError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @application.websocket("/ws/stream")
+    async def stream(websocket: WebSocket) -> None:
+        await application.state.stream.handle(websocket)
 
     return application
 
