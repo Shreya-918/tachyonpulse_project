@@ -6,9 +6,10 @@ Attach to a running process by PID — no code changes, no restart — and see w
 goes across OS threads and asyncio tasks. Detects event-loop blockers, diffs two
 sessions, and streams a live flamegraph to a React dashboard.
 
-> Status: **Week 0 complete** — all 7 verification spikes green, contracts frozen at v1.0.
-> Week 1 (walking skeleton) starts at T1.1. See `docs/spike-report.md` for the measured
-> evidence and `docs/contracts.md` before writing any code.
+> Status: **Week 1 complete** — walking skeleton (T1.1–T1.11): live attach, streaming
+> chunks, folded/tree/report engines, FastAPI + WebSocket backend, React dashboard,
+> smoke test and CI. Week 2 (async-aware mode, blocker detection, overhead audit) is next.
+> See `docs/spike-report.md` and `docs/contracts.md` for the evidence and frozen contracts.
 
 ---
 
@@ -44,7 +45,7 @@ The layers never import each other. See `docs/contracts.md`.
 ## Requirements
 
 - **Python 3.15.2** (the sampler is 3.15-only; 3.14 and below will not work)
-- Node.js 20+ (dashboard)
+- Node.js 20.19+ or 22.12+ (dashboard)
 - Rust 1.85+ with the MSVC toolchain (optional: only `rust/pulse_fold`; `PULSE_RUST=0`
   forces the Python path)
 - Windows, Linux or macOS
@@ -61,7 +62,23 @@ python -m pytest
 cargo build --release --manifest-path rust/pulse_fold/Cargo.toml   # optional
 ```
 
-The `pulse` CLI arrives with T1.3; until then run the spikes in `spikes/`.
+Run the end-to-end Week 1 demo (chaos app -> attach -> folded -> tree -> HTML report):
+
+```powershell
+python scripts/smoke.py --no-open        # or: make smoke
+python scripts/smoke.py                  # opens runs/<session>/report.html
+make demo                                # same as above
+```
+
+Live dashboard:
+
+```powershell
+python -m pulse serve --port 8050        # terminal 1
+cd pulse/ui; npm install; npm run dev    # terminal 2 -> http://127.0.0.1:5173
+```
+
+CI (`.github/workflows/ci.yml`) runs ruff, pytest, the smoke test, dashboard tests/build,
+and Rust fmt/clippy/tests.
 
 ## Repository layout
 
