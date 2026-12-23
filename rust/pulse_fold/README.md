@@ -1,40 +1,103 @@
-# pulse_fold (Rust accelerator)
+# pulse_fold – Rust Accelerator
 
-A **standalone binary** (no PyO3, no ABI coupling). Python calls it with
-`subprocess`; `PULSE_RUST=0` forces the Python implementation.
+## 1. Overview
 
-## CLI contract (must stay stable)
+`pulse_fold` is a standalone Rust binary developed to accelerate the data-processing operations of TachyonPulse.
 
-```
-pulse_fold tree   < folded.txt  > tree.json      # C2 in, C3 out
-pulse_fold diff --baseline a.json < b.folded > diff.json
-pulse_fold --version
-```
+It processes folded stack samples and converts them into a structured tree representation.
 
-- Reads UTF-8 lines from stdin, writes one JSON document to stdout.
-- Exit code 0 on success, non-zero with a message on stderr otherwise.
-- Output for the same input must be **byte-identical** to the Python engine
-  (validated by `tests/test_rust_engine.py`).
+The Rust implementation is independent of Python's internal ABI and does not require PyO3.
 
-## Build
+## 2. Architecture
 
-```
-cargo build --release
-```
+The Rust binary communicates with the Python application through standard input and output.
 
-Binary path: `rust/pulse_fold/target/release/pulse_fold(.exe)`.
+- Python prepares folded stack data.
+- Python launches `pulse_fold` using `subprocess`.
+- Rust reads the input from stdin.
+- Rust processes the folded stack samples.
+- Rust writes the resulting JSON document to stdout.
+- Python receives and uses the generated output.
 
-Requires `rustup` with the `stable-x86_64-pc-windows-msvc` toolchain (plus the MSVC
-build tools that Visual Studio provides). `rust/**/target/` is gitignored; `Cargo.lock`
-is committed because this is a binary, not a library.
+This design keeps the Rust component independent and easy to test.
 
-## Status
+## 3. CLI Commands
 
-| Command | State |
+### Tree generation
+
+`pulse_fold tree`
+
+Reads C2 folded stack data from stdin and generates a C3 tree JSON document.
+
+### Version information
+
+`pulse_fold --version`
+
+Displays the binary version.
+
+### Diff processing
+
+`pulse_fold diff --baseline a.json`
+
+Planned for T3.4. Python currently prepares the differential trees.
+
+## 4. Python Fallback
+
+TachyonPulse supports both Rust and Python implementations.
+
+Setting `PULSE_RUST=0` forces the Python implementation.
+
+This fallback ensures that profiling functionality remains available even when the Rust binary is unavailable.
+
+## 5. Error Handling
+
+The binary follows a predictable error-handling contract.
+
+- Exit code `0`: Successful execution.
+- Exit code `2`: Invalid input.
+- Error messages are written to stderr.
+- Invalid input includes the relevant line number.
+- Partial tree output is never written to stdout.
+
+## 6. Building the Binary
+
+Navigate to the Rust project directory and execute:
+
+`cargo build --release`
+
+The optimized binary is generated under:
+
+`target/release/pulse_fold.exe` (Windows)
+
+The Rust project uses Cargo for dependency and build management.
+
+`Cargo.lock` is committed to maintain reproducible dependency versions.
+
+## 7. Testing and Validation
+
+The Rust implementation is validated against the Python engine using:
+
+`tests/test_rust_engine.py`
+
+The test verifies that both implementations produce byte-identical JSON output for the same input.
+
+This ensures compatibility between the Rust accelerator and the Python implementation.
+
+## 8. Performance
+
+Rust is used to reduce the processing time of large folded stack datasets.
+
+The standalone architecture avoids Python ABI coupling.
+
+Performance is evaluated by comparing Rust and Python processing times using identical input data.
+
+## 9. Current Implementation Status
+
+| Feature | Status |
 |---|---|
-| `tree` | implemented (T0.7) — C2 folded in, C3 tree out |
-| `--version` | implemented (T0.7) |
-| `diff` | planned (T3.4) — diff trees are built in Python first (T3.2) |
+| Tree generation | Implemented – T0.7 |
+| Version command | Implemented – T0.7 |
+| Python fallback | Supported |
+| Differential processing | Planned – T3.4 |
 
-Exit codes: `0` success, `2` bad input (line number on stderr), never a partial tree on
-stdout.
+The Rust accelerator currently focuses on reliable and efficient folded-stack tree generation.
