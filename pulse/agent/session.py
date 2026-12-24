@@ -76,6 +76,7 @@ class Session:
     python_version: str = field(default_factory=platform.python_version)
     status: str = "created"
     total_samples: int = 0
+    fallback: bool = False
 
     # ---- paths (C1) -------------------------------------------------------
     @property
@@ -173,6 +174,7 @@ class Session:
             "mode": self.mode,
             "async_aware": self.async_aware,
             "async_mode": self.async_mode,
+            "fallback": self.fallback,
             "total_samples": self.total_samples,
             "folded": _display_path(self.folded_path(1)),
             "binary": _display_path(self.binary_path),
@@ -217,10 +219,38 @@ class Session:
             python_version=data.get("python_version", platform.python_version()),
             status=data.get("status", "created"),
             total_samples=data.get("total_samples", 0),
+            fallback=bool(data.get("fallback", False)),
         )
 
-    def finish(self, total_samples: int, status: str = "complete") -> None:
-        """Record the capture result and refresh the manifest (C7 stays authoritative)."""
+    def finish(
+        self,
+        total_samples: int,
+        status: str = "complete",
+        *,
+        async_aware: bool | None = None,
+        async_mode: str | None = None,
+        fallback: bool | None = None,
+    ) -> None:
+        """Record the capture result and refresh the manifest (C7 stays authoritative).
+
+        Passing the sampler's effective async fields records an auto-fallback truthfully:
+        ``async_aware`` becomes false, ``async_mode`` null and ``fallback`` true.
+        """
         self.total_samples = int(total_samples)
         self.status = status
+        if async_aware is not None:
+            if async_aware:
+                if fallback:
+                    raise ValueError("fallback=True requires async_aware=False")
+                if async_mode not in ASYNC_MODES:
+                    raise ValueError(f"async_mode must be one of {ASYNC_MODES}")
+                self.async_aware = True
+                self.async_mode = async_mode
+                self.fallback = False
+            else:
+                self.async_aware = False
+                self.async_mode = None
+                self.fallback = bool(fallback)
+        elif fallback is not None:
+            self.fallback = bool(fallback)
         self.save()

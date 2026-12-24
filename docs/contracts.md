@@ -114,7 +114,8 @@ Server → client:
 
 ```json
 {"type": "frame", "seq": 41, "tree": {"name": "root", "value": 5000, "children": []},
- "meta": {"samples": 5000, "rate_hz": 1000, "errors": 7, "captured_at": "2026-12-11T10:15:02Z"}}
+ "meta": {"samples": 5000, "rate_hz": 1000, "errors": 7, "captured_at": "2026-12-11T10:15:02Z",
+          "fallback": false}}
 {"type": "alert", "kind": "event_loop_block", "severity": "high",
  "evidence": {"file": "app.py", "line": 18, "blocked_ms": 51.2, "coro": "block"}}
 {"type": "dump", "snapshot": "hung-20261211T101900"}
@@ -123,6 +124,9 @@ Server → client:
 ```
 
 `severity`: `low` (20–50 ms) · `medium` (50–200 ms) · `high` (>200 ms).
+
+`meta.fallback: true` tells the dashboard to show the "thread mode (no event loop found)"
+badge; it is true when the session manifest or any current chunk (C7) reports fallback.
 
 ---
 
@@ -139,6 +143,7 @@ Server → client:
   "mode": "wall",
   "async_aware": true,
   "async_mode": "running",
+  "fallback": false,
   "total_samples": 10000,
   "folded": "runs/s_20261211T101500_20968/chunks/000001.folded",
   "binary": "runs/s_20261211T101500_20968/samples.bin",
@@ -149,6 +154,10 @@ Server → client:
 ```
 
 `label` is `"A"`, `"B"`, or `null` — used by the differential view.
+
+`fallback: true` records that async-aware sampling was requested but the target had no
+running event loop, so the capture ran in thread sampling mode (`async_aware` is false,
+`async_mode` is `null`). The field is additive; consumers treat a missing value as false.
 
 ---
 

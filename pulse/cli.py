@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from typing import Any
 
 from pulse import __version__
 
@@ -36,7 +37,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="wall",
         help="sampling mode (default wall)",
     )
-    attach.add_argument("--async-aware", action="store_true", help="task-based stack reconstruction")
+    attach.add_argument(
+        "--async-aware",
+        action="store_true",
+        help="task-based stack reconstruction (auto-falls back to threads if no loop)",
+    )
     attach.add_argument(
         "--async-mode",
         choices=("running", "all"),
@@ -67,7 +72,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="wall",
         help="sampling mode (default wall)",
     )
-    stream.add_argument("--async-aware", action="store_true")
+    stream.add_argument(
+        "--async-aware",
+        action="store_true",
+        help="task-based stack reconstruction (auto-falls back to threads if no loop)",
+    )
     stream.add_argument(
         "--async-mode",
         choices=("running", "all"),
@@ -91,6 +100,26 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8050)
 
     return parser
+
+
+def _finish_session(
+    session: Any,
+    samples: int,
+    *,
+    status: str = "complete",
+    sampler: Any = None,
+) -> None:
+    """Persist the capture result plus the sampler's effective async mode."""
+    if sampler is None:
+        session.finish(samples, status=status)
+        return
+    session.finish(
+        samples,
+        status=status,
+        async_aware=sampler.async_aware,
+        async_mode=sampler.async_mode,
+        fallback=sampler.fallback,
+    )
 
 
 def _attach(args: argparse.Namespace) -> int:
@@ -123,6 +152,7 @@ def _attach(args: argparse.Namespace) -> int:
     print(f"session  {session.id}")
     print(f"manifest {session.manifest_path}")
 
+    sampler = None
     try:
         sampler = Sampler(
             target.pid,
@@ -137,12 +167,12 @@ def _attach(args: argparse.Namespace) -> int:
         )
         result = sampler.run()
     except (SamplerError, ValueError) as exc:
-        session.finish(0, status="failed")
+        _finish_session(session, 0, status="failed", sampler=sampler)
         print(f"pulse attach: {exc}", file=sys.stderr)
         return 1
 
     if result.samples == 0:
-        session.finish(0, status="empty")
+        _finish_session(session, 0, status="empty", sampler=sampler)
         print(
             "pulse attach: no samples captured "
             f"({result.errors} errors, {result.error_rate_pct:.2f}%); "
@@ -151,7 +181,7 @@ def _attach(args: argparse.Namespace) -> int:
         )
         return 1
 
-    session.finish(result.samples)
+    _finish_session(session, result.samples, sampler=sampler)
     print(result.summary())
     return 0
 
@@ -187,6 +217,7 @@ def _stream(args: argparse.Namespace) -> int:
     print(f"manifest {session.manifest_path}")
     print(f"chunks   {session.chunk_dir} every {args.interval:g}s")
 
+    sampler = None
     try:
         sampler = Sampler(
             target.pid,
@@ -202,12 +233,12 @@ def _stream(args: argparse.Namespace) -> int:
         )
         result = sampler.run()
     except (SamplerError, ValueError) as exc:
-        session.finish(0, status="failed")
+        _finish_session(session, 0, status="failed", sampler=sampler)
         print(f"pulse stream: {exc}", file=sys.stderr)
         return 1
 
     if result.samples == 0:
-        session.finish(0, status="empty")
+        _finish_session(session, 0, status="empty", sampler=sampler)
         print(
             "pulse stream: no samples captured "
             f"({result.errors} errors, {result.error_rate_pct:.2f}%).",
@@ -215,7 +246,7 @@ def _stream(args: argparse.Namespace) -> int:
         )
         return 1
 
-    session.finish(result.samples)
+    _finish_session(session, result.samples, sampler=sampler)
     print(result.summary())
     return 0
 

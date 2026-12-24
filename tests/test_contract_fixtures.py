@@ -32,6 +32,7 @@ C5_FIELDS = {
     "mode",
     "async_aware",
     "async_mode",
+    "fallback",
     "total_samples",
     "folded",
     "binary",
@@ -67,6 +68,7 @@ def test_c5_session_manifest() -> None:
     # F4: a boolean flag plus a string mode, never `async_aware: "running"`.
     assert isinstance(manifest["async_aware"], bool)
     assert manifest["async_mode"] in ("running", "all", None)
+    assert isinstance(manifest["fallback"], bool)
     assert manifest["rate_hz"] > 0
     assert manifest["duration_s"] > 0
 

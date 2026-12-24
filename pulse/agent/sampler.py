@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import _remote_debugging
 import contextlib
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ from profiling.sampling.sample import SampleProfiler
 from typing import Self
 
 from pulse.agent.chunks import ChunkInfo, ChunkWriter
+from pulse.agent.probe import PROBE_TIMEOUT_S, EventLoopProbeResult, probe_event_loop
 
 MODE_CONSTANTS = {
     "wall": PROFILING_MODE_WALL,
@@ -78,6 +80,7 @@ class SamplerResult:
     folded_bytes: int
     binary_bytes: int
     fallback: bool = False
+    fallback_reason: str | None = None
     chunks: tuple[ChunkInfo, ...] = ()
 
     def summary(self) -> str:
@@ -110,7 +113,8 @@ class SamplerResult:
                 ),
             )
         if self.fallback:
-            lines.append("fallback thread sampling was used (target has no async tasks)")
+            reason = f" ({self.fallback_reason})" if self.fallback_reason else ""
+            lines.append(f"fallback thread sampling was used{reason}")
         return "\n".join(lines)
 
 
@@ -221,6 +225,7 @@ class Sampler:
         chunk_interval_s: float | None = None,
         native: bool = False,
         gc: bool = True,
+        probe_timeout_s: float = PROBE_TIMEOUT_S,
     ) -> None:
         if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
             raise ValueError(f"pid must be a positive integer, got {pid!r}")
@@ -247,6 +252,8 @@ class Sampler:
             raise ValueError(
                 f"chunk_interval_s must be > 0 or None, got {chunk_interval_s!r}"
             )
+        if probe_timeout_s <= 0:
+            raise ValueError(f"probe_timeout_s must be > 0, got {probe_timeout_s!r}")
 
         self.pid = pid
         self.rate_hz = rate_hz
@@ -260,6 +267,10 @@ class Sampler:
         self.chunk_interval_s = chunk_interval_s
         self.native = bool(native)
         self.gc = bool(gc)
+        self.probe_timeout_s = float(probe_timeout_s)
+        self.fallback = False
+        self.fallback_reason: str | None = None
+        self.probe_result: EventLoopProbeResult | None = None
         self.folded_path = Path(folded_path)
         self.binary_path = Path(binary_path)
         if self.folded_path.resolve() == self.binary_path.resolve():
@@ -277,6 +288,10 @@ class Sampler:
     def start(self) -> None:
         if self._thread is not None:
             raise SamplerError("sampler has already been started")
+        # T2.1: never enter async-aware sampling on a target without a running loop;
+        # the stdlib unwinder returns 100% sample errors and an empty profile there.
+        if self.async_aware:
+            self._preflight_async()
         self._check_parents()
         self._ready.clear()
         self._error = None
@@ -346,6 +361,38 @@ class Sampler:
         return False
 
     # ---- worker -----------------------------------------------------------
+    def _preflight_async(self) -> None:
+        """Confirm the target has a running asyncio loop or switch to thread mode."""
+        try:
+            probe = probe_event_loop(self.pid, timeout_s=self.probe_timeout_s)
+        except Exception as exc:  # noqa: BLE001 - probe failures fall back safely
+            probe = EventLoopProbeResult(pid=self.pid, error=str(exc))
+        self.probe_result = probe
+        if probe.usable:
+            return
+
+        if probe.error is not None:
+            reason = f"event loop probe failed: {probe.error}"
+        elif probe.running_loop:
+            reason = "the running event loop has no asyncio tasks"
+        else:
+            reason = "no running asyncio event loop was found"
+
+        self.fallback = True
+        self.fallback_reason = reason
+        self.async_aware = False
+        self.async_mode = None
+        self._async_argument = False
+        # Fallback is thread sampling, so all threads are sampled; async_aware is
+        # cleared first, so the two modes are never combined.
+        self.all_threads = True
+        print(
+            f"pulse: warning: async-aware sampling requested for pid {self.pid}, but "
+            f"{reason}; falling back to thread sampling",
+            file=sys.stderr,
+            flush=True,
+        )
+
     def _check_parents(self) -> None:
         for path in (self.folded_path, self.binary_path):
             try:
@@ -370,6 +417,7 @@ class Sampler:
                         interval_s=self.chunk_interval_s,
                         rate_hz=self.rate_hz,
                         async_aware=self.async_aware,
+                        fallback=self.fallback,
                     )
                 binary = BinaryCollector(
                     str(self.binary_path),
@@ -488,5 +536,7 @@ class Sampler:
             folded_lines=folded_lines,
             folded_bytes=folded_bytes,
             binary_bytes=self.binary_path.stat().st_size if self.binary_path.exists() else 0,
+            fallback=self.fallback,
+            fallback_reason=self.fallback_reason,
             chunks=chunks,
         )

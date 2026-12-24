@@ -44,6 +44,7 @@ def test_create_writes_c1_layout_and_c5_manifest(tmp_path) -> None:
     assert manifest["mode"] == "wall"
     assert manifest["async_aware"] is True
     assert manifest["async_mode"] == "all"
+    assert manifest["fallback"] is False
     assert manifest["total_samples"] == 0
 
     assert manifest["folded"].endswith(f"{session.id}/chunks/000001.folded")
@@ -52,7 +53,7 @@ def test_create_writes_c1_layout_and_c5_manifest(tmp_path) -> None:
     assert manifest["host"]
     assert {
         "id", "label", "pid", "captured_at", "duration_s", "rate_hz", "mode",
-        "async_aware", "async_mode", "total_samples", "folded", "binary",
+        "async_aware", "async_mode", "fallback", "total_samples", "folded", "binary",
         "git_sha", "host", "python_version",
     } <= set(manifest)
 
@@ -115,3 +116,26 @@ def test_finish_updates_status_and_samples(tmp_path) -> None:
     manifest = json.loads((session.root / "session.json").read_text(encoding="utf-8"))
     assert manifest["total_samples"] == 1234
     assert manifest["status"] == "complete"
+    assert manifest["async_aware"] is True
+    assert manifest["fallback"] is False
+
+
+def test_finish_records_auto_fallback_truthfully(tmp_path) -> None:
+    session = make(tmp_path, async_aware=True, async_mode="all")
+    session.finish(1234, async_aware=False, async_mode=None, fallback=True)
+
+    manifest = json.loads((session.root / "session.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "complete"
+    assert manifest["total_samples"] == 1234
+    assert manifest["async_aware"] is False
+    assert manifest["async_mode"] is None
+    assert manifest["fallback"] is True
+    assert Session.load(session.root).fallback is True
+
+
+def test_finish_rejects_inconsistent_fallback_flags(tmp_path) -> None:
+    session = make(tmp_path)
+    with pytest.raises(ValueError, match="fallback"):
+        session.finish(10, async_aware=True, async_mode="running", fallback=True)
+    with pytest.raises(ValueError, match="async_mode"):
+        session.finish(10, async_aware=True, async_mode=None, fallback=False)

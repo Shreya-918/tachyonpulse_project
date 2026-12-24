@@ -30,10 +30,16 @@ Record each result in `docs/spike-report.md`.
 | T1.4 | sampler wrapper (folded + binary) | `pulse/agent/sampler.py` |
 | T1.4b | `pulse stream` chunk writer (C7) | `runs/<id>/chunks/` |
 
-## Week 2
+## Week 2 — async-aware mode, blocker detection, overhead
 
-T2.1 async-aware + auto-fallback · T2.3 injection · T2.4 blocker detector ·
-T2.5 blocker events (C6) · T2.6 overhead audit
+| ID | Task | Output |
+|---|---|---|
+| T2.1 | async-aware + auto-fallback | `pulse/agent/probe.py`, `Sampler._preflight_async`, C5/C7/C4 fallback metadata, dashboard badge |
+| T2.2 | task tree rendering | planned |
+| T2.3 | injection agent | planned |
+| T2.4 | blocker detector | planned |
+| T2.5 | blocker events (C6) | planned |
+| T2.6 | overhead audit | planned |
 
 ## Week 3
 

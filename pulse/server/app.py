@@ -107,6 +107,7 @@ class SessionManifest(BaseModel):
     mode: Mode
     async_aware: bool
     async_mode: AsyncMode | None = None
+    fallback: bool = False
     total_samples: int = 0
     folded: str
     binary: str
@@ -382,6 +383,7 @@ class SessionManager:
         samples = 0
         errors = 0
         rate_hz = manifest["rate_hz"]
+        fallback = bool(manifest.get("fallback", False))
         for path in meta_paths:
             try:
                 chunk = json.loads(path.read_text(encoding="utf-8"))
@@ -394,6 +396,8 @@ class SessionManager:
             chunk_rate = _non_negative_int(chunk.get("rate_hz"))
             if chunk_rate:
                 rate_hz = chunk_rate
+            if chunk.get("fallback") is True:
+                fallback = True
 
         if not samples:
             samples = tree["value"] or _non_negative_int(manifest.get("total_samples"))
@@ -402,6 +406,7 @@ class SessionManager:
             "rate_hz": rate_hz,
             "errors": errors,
             "captured_at": manifest["captured_at"],
+            "fallback": fallback,
         }
         return StreamSnapshot(
             tree=tree,

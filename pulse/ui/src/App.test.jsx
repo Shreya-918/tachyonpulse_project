@@ -48,6 +48,7 @@ const SESSION = {
   mode: "wall",
   async_aware: true,
   async_mode: "running",
+  fallback: false,
   total_samples: 4063,
   folded: "runs/s_20261219T100000_4242/chunks/000001.folded",
   binary: "runs/s_20261219T100000_4242/samples.bin",
@@ -199,6 +200,23 @@ describe("App dashboard", () => {
       }),
     );
     expect(screen.getByText("thread mode (no event loop found)")).toBeTruthy();
+  });
+
+  it("shows the fallback badge from the session manifest without an async-aware badge", async () => {
+    const socket = await renderWithSession([
+      { ...SESSION, async_aware: false, async_mode: null, fallback: true },
+    ]);
+    act(() => socket.emitOpen());
+    act(() =>
+      socket.emitMessage({
+        type: "frame",
+        seq: 1,
+        tree: TREE,
+        meta: { samples: 5, rate_hz: 500, errors: 0, captured_at: "t1" },
+      }),
+    );
+    expect(screen.getByText("thread mode (no event loop found)")).toBeTruthy();
+    expect(screen.queryByText("async-aware")).toBeNull();
   });
 
   it("shows a stream error before the first frame as an error state", async () => {

@@ -39,6 +39,14 @@ Decision: detect whether the target has a running event loop; if not, sample thr
 and set `fallback: true` in C7.
 Why: verified failure mode — `--async-aware` against a non-async target yields a 100%
 sample error rate and an empty profile. An empty graph is a product bug, not a result.
+Implementation (T2.1, 2026-12-24): `pulse/agent/probe.py` injects a tiny script with
+`sys.remote_exec` that reports `running_loop` and `asyncio.all_tasks(loop)` via a
+private marker file; it only consults `sys.modules["asyncio"]` so a busy target never
+blocks importing asyncio inside injected code. The probe runs before `SampleProfiler`
+starts, because probing inside the sampler would already be too late for an empty
+capture. Fallback clears `async_aware` before enabling `all_threads` (never combines
+the two) and writes `fallback: true` into C5/C7; the server propagates it into C4
+`meta.fallback` and the dashboard shows "thread mode (no event loop found)".
 
 **ADR-007 — Blocker alerts over a file, not a socket.**
 Decision: the injected agent appends JSONL to `blockers.jsonl`; the server tails it.

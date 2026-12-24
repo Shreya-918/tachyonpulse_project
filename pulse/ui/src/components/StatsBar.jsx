@@ -25,6 +25,7 @@ function Stat({ label, value }) {
 export default function StatsBar({ status, frame, heartbeatAt, manifest, error }) {
   const meta = frame?.meta ?? {};
   const statusLabel = STATUS_LABELS[status] ?? status;
+  const fallback = meta.fallback === true || manifest?.fallback === true;
   return (
     <section className="stats-bar" aria-label="Stream stats">
       <div className="stats-grid">
@@ -43,10 +44,10 @@ export default function StatsBar({ status, frame, heartbeatAt, manifest, error }
         />
       </div>
       <div className="badges">
-        {meta.fallback === true && (
+        {fallback && (
           <span className="badge badge-warn">thread mode (no event loop found)</span>
         )}
-        {manifest?.async_aware === true && (
+        {manifest?.async_aware === true && !fallback && (
           <span className="badge badge-ok">async-aware</span>
         )}
         {error && (

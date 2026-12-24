@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 from pulse.server.app import create_app
 from pulse.server.ws import filter_tree, offer_latest
 
-META_KEYS = {"samples", "rate_hz", "errors", "captured_at"}
+META_KEYS = {"samples", "rate_hz", "errors", "captured_at", "fallback"}
 
 
 def write_session(
@@ -31,6 +31,7 @@ def write_session(
     folded_source: Path | None = FIXTURE_FOLDED,
     folded_text: str | None = None,
     total_samples: int = 4063,
+    fallback: bool = False,
 ) -> dict:
     run_dir = tmp_path / session_id
     chunks = run_dir / "chunks"
@@ -45,6 +46,7 @@ def write_session(
         "mode": "wall",
         "async_aware": False,
         "async_mode": None,
+        "fallback": fallback,
         "total_samples": total_samples,
         "folded": f"runs/{session_id}/chunks/000001.folded",
         "binary": f"runs/{session_id}/samples.bin",
@@ -71,6 +73,7 @@ def write_chunk_meta(
     errors: int = 0,
     rate_hz: int = 500,
     session_id: str = SESSION_ID,
+    fallback: bool = False,
 ) -> None:
     payload = {
         "seq": seq,
@@ -79,7 +82,7 @@ def write_chunk_meta(
         "errors": errors,
         "rate_hz": rate_hz,
         "async_aware": False,
-        "fallback": False,
+        "fallback": fallback,
     }
     path = tmp_path / session_id / "chunks" / f"{seq:06d}.json"
     path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
@@ -109,6 +112,7 @@ def test_ws_subscribe_sends_c3_frame_and_c4_meta(tmp_path) -> None:
         "rate_hz": 500,
         "errors": 0,
         "captured_at": "2026-12-19T10:00:00Z",
+        "fallback": False,
     }
 
 
@@ -129,6 +133,33 @@ def test_ws_meta_aggregates_chunk_metadata(tmp_path) -> None:
     assert message["meta"]["samples"] == 10
     assert message["meta"]["errors"] == 3
     assert message["meta"]["rate_hz"] == 250
+    assert message["meta"]["fallback"] is False
+
+
+def test_ws_meta_propagates_fallback_from_chunk_metadata(tmp_path) -> None:
+    write_session(tmp_path, total_samples=5, folded_source=None)
+    chunks = tmp_path / SESSION_ID / "chunks"
+    (chunks / "000001.folded").write_text("tid:1;app.py:hot:7 5\n", encoding="utf-8")
+    write_chunk_meta(tmp_path, 1, samples=5, fallback=True)
+
+    app = create_app(tmp_path)
+    with TestClient(app) as client, client.websocket_connect("/ws/stream") as ws:
+        ws.send_json({"type": "subscribe", "session": SESSION_ID, "interval_ms": 100})
+        message = ws.receive_json()
+
+    assert message["meta"]["samples"] == 5
+    assert message["meta"]["fallback"] is True
+
+
+def test_ws_meta_propagates_fallback_from_manifest(tmp_path) -> None:
+    write_session(tmp_path, fallback=True)
+
+    app = create_app(tmp_path)
+    with TestClient(app) as client, client.websocket_connect("/ws/stream") as ws:
+        ws.send_json({"type": "subscribe", "session": SESSION_ID, "interval_ms": 100})
+        message = ws.receive_json()
+
+    assert message["meta"]["fallback"] is True
 
 
 def test_ws_filter_prunes_non_matching_branches(tmp_path) -> None:

@@ -6,9 +6,9 @@ Attach to a running process by PID — no code changes, no restart — and see w
 goes across OS threads and asyncio tasks. Detects event-loop blockers, diffs two
 sessions, and streams a live flamegraph to a React dashboard.
 
-> Status: **Week 1 complete** — walking skeleton (T1.1–T1.11): live attach, streaming
-> chunks, folded/tree/report engines, FastAPI + WebSocket backend, React dashboard,
-> smoke test and CI. Week 2 (async-aware mode, blocker detection, overhead audit) is next.
+> Status: **Week 2 in progress** — Week 1 walking skeleton (T1.1–T1.11) complete;
+> T2.1 async-aware mode with pre-flight event-loop probe and automatic thread-mode
+> fallback complete (CLI, C5/C7 metadata, C4 WebSocket meta, dashboard badge).
 > See `docs/spike-report.md` and `docs/contracts.md` for the evidence and frozen contracts.
 
 ---
@@ -18,7 +18,8 @@ sessions, and streams a live flamegraph to a React dashboard.
 | Capability | Where |
 |---|---|
 | Attach to a live PID and sample Python stacks (~1 kHz) | `pulse/agent/` |
-| Async-aware coroutine stack reconstruction | `pulse/agent/` |
+| Async-aware coroutine stack reconstruction | `pulse/agent/sampler.py` |
+| Event-loop pre-flight probe with automatic thread-mode fallback | `pulse/agent/probe.py` |
 | Event-loop blocker detection via `sys.monitoring` (>20 ms) | `pulse/agent/monitor.py` |
 | Folded stacks, trees, snapshots, diff engine | `pulse/engine/` |
 | Rust accelerator for fold/tree/diff | `rust/pulse_fold/` |

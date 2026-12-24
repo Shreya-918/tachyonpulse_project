@@ -34,6 +34,7 @@ C5_FIELDS = {
     "mode",
     "async_aware",
     "async_mode",
+    "fallback",
     "total_samples",
     "folded",
     "binary",
@@ -112,6 +113,7 @@ def write_manifest(
         "mode": "wall",
         "async_aware": False,
         "async_mode": None,
+        "fallback": False,
         "total_samples": 4063,
         "folded": f"runs/{sid}/chunks/000001.folded",
         "binary": f"runs/{sid}/samples.bin",
@@ -304,6 +306,7 @@ def test_create_list_tree_and_delete_with_live_agent(chaos_server, tmp_path) -> 
         assert manifest["mode"] == "wall"
         assert manifest["async_aware"] is False
         assert manifest["async_mode"] is None
+        assert manifest["fallback"] is False
         assert manifest["pid"] > 0
 
         deadline = time.perf_counter() + 20.0
