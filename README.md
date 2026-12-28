@@ -12,8 +12,11 @@ sessions, and streams a live flamegraph to a React dashboard.
 > T2.2 task tree rendering complete (`[task N]` bands grouped by OS thread, optional
 > async-only view, full await chain and task id on node click);
 > T2.3 in-target monitoring agent injection complete (`sys.remote_exec` bootstrap,
-> token-checked loopback JSONL handshake, `sys.monitoring` tool reserve/cleanup).
-> See `docs/spike-report.md` and `docs/contracts.md` for the evidence and frozen contracts.
+> token-checked loopback JSONL handshake, `sys.monitoring` tool reserve/cleanup);
+> T2.4 event-loop blocker detector complete (coroutine timing over `sys.monitoring`,
+> blocking-line watchdog, nested duplicate suppression, live `/block` alerts and `/fast`
+> no-false-positive check). See `docs/spike-report.md` and `docs/contracts.md` for the
+> evidence and frozen contracts.
 
 ---
 

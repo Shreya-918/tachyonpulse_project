@@ -178,7 +178,7 @@ def inspect_monitoring(pid: int, tool_id: int, timeout_s: float = 5.0) -> dict:
 def chaos():
     port = free_port()
     proc = subprocess.Popen(
-        [sys.executable, str(CHAOS_RUN), "--port", str(port), "--no-workers"],
+        [sys.executable, str(CHAOS_RUN), "--port", str(port)],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -311,6 +311,90 @@ def test_inject_into_chaos_app_hello_detach_and_cleanup(chaos) -> None:
     assert inspected["reacquired"] is True
     assert inspected["error"] is None
     assert inspected["agent_thread_alive"] is False
+    assert httpx.get(f"{base}/health", timeout=2.0).status_code == 200
+
+
+def test_blocker_events_live_blocks_fast_load_and_reattach(chaos) -> None:
+    pid, _port, base = chaos
+    with inject_agent(pid, timeout_s=5.0, block_threshold_ms=20.0) as agent:
+        for _ in range(3):
+            response = httpx.get(f"{base}/block", timeout=2.0)
+            assert response.status_code == 200
+            assert response.json() == {"slept_ms": 50}
+
+        events: list[dict] = []
+        deadline = time.perf_counter() + 2.0
+        while len(events) < 3 and time.perf_counter() < deadline:
+            event = agent.next_event(timeout_s=0.1)
+            if event is None:
+                continue
+            assert event.get("type") == "blocker", event
+            events.append(event)
+        assert len(events) == 3, events
+        for event in events:
+            assert event["coro"] == "block"
+            assert event["await_chain"][-1] == "block"
+            assert event["file"] == "app.py"
+            assert event["line"] == 18
+            assert event["threshold_ms"] == 20
+            assert 40.0 <= event["blocked_ms"] <= 250.0, event
+            assert isinstance(event["task"], str) and event["task"]
+            assert isinstance(event["thread_id"], int) and event["thread_id"] > 0
+            assert event["ts"].endswith("Z")
+
+        # A yielding handler and /fast under concurrent load must not alert.
+        assert httpx.get(f"{base}/wait", timeout=2.0).status_code == 200
+        errors: list[object] = []
+
+        def load_worker() -> None:
+            with httpx.Client(timeout=5.0) as client:
+                for _ in range(20):
+                    try:
+                        response = client.get(f"{base}/fast")
+                        if response.status_code != 200:
+                            errors.append(response.status_code)
+                    except httpx.HTTPError as exc:
+                        errors.append(repr(exc))
+
+        threads = [threading.Thread(target=load_worker) for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert not errors, errors
+
+        stray: list[dict] = []
+        deadline = time.perf_counter() + 0.7
+        while time.perf_counter() < deadline:
+            event = agent.next_event(timeout_s=0.1)
+            if event is not None:
+                stray.append(event)
+        assert stray == [], stray
+    assert agent.last_bye is not None and agent.last_bye["ok"] is True
+
+    # Attaching twice on the same target must reinstall monitoring and detect again.
+    with inject_agent(pid, timeout_s=5.0, block_threshold_ms=10.0) as second:
+        assert second.hello.pid == pid
+        assert httpx.get(f"{base}/block", timeout=2.0).status_code == 200
+        second_event = None
+        deadline = time.perf_counter() + 2.0
+        while second_event is None and time.perf_counter() < deadline:
+            message = second.next_event(timeout_s=0.1)
+            if message is not None:
+                assert message.get("type") == "blocker", message
+                second_event = message
+        assert second_event is not None, "no blocker event after re-attaching"
+        assert second_event["file"] == "app.py"
+        assert second_event["line"] == 18
+        assert second_event["threshold_ms"] == 10
+    assert second.last_bye is not None and second.last_bye["ok"] is True
+
+    inspected = inspect_monitoring(pid, second.hello.tool_id)
+    assert inspected["tool"] is None
+    assert inspected["events"] == 0
+    assert inspected["reacquired"] is True
+    assert inspected["agent_thread_alive"] is False
+    assert inspected["error"] is None
     assert httpx.get(f"{base}/health", timeout=2.0).status_code == 200
 
 

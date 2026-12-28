@@ -92,3 +92,34 @@ target still serving `/health`. Injection during an active 500 Hz async-aware ca
 also succeeded (`tool_id=4`, `hello` in 136 ms; capture finished 750 samples, 0 errors,
 0.00% error rate). A target blocked in `time.sleep` delays payload execution (observed
 4.07 s for a 4 s sleep), so handshakes time out rather than lie.
+
+**ADR-011 - Event-loop blocker detector: coroutine timing + frame watchdog.**
+Decision: `pulse/agent/monitor.py`'s `BlockerDetector` enables `PY_START`, `PY_RESUME`,
+`PY_YIELD`, `PY_RETURN`, `PY_UNWIND` and `PY_THROW` on the reserved tool id and times
+only coroutine/async-generator code (`CO_COROUTINE | CO_ASYNC_GENERATOR |
+CO_ITERABLE_COROUTINE`). Non-async code returns `sys.monitoring.DISABLE` from the
+start/resume/yield/return callbacks (never unwind/throw). `PY_START`/`PY_RESUME`/
+`PY_THROW` open a monotonic segment; `PY_YIELD`/`PY_RETURN`/`PY_UNWIND` close it, so
+`await asyncio.sleep` and event-loop `epoll`/`select` waits are not counted as blocking.
+A daemon `pulse-watchdog` thread samples `sys._current_frames()` once a segment is
+running past half the threshold and records the live frame's file/line; `co_positions()`
+at return only identifies the return instruction, not the blocking call. Only the
+innermost coroutine of a nested block emits, and its ancestors are suppressed so one
+disruption produces one alert. A bounded queue of events is flushed by the existing
+`pulse-agent` control thread over the T2.3 loopback JSONL socket. Install calls
+`sys.monitoring.restart_events()` so locations disabled under a reused tool id become
+active again; detach still clears callbacks and frees the tool. Threshold is validated as
+a positive finite number and baked into the bootstrap (`inject_agent(...,
+block_threshold_ms=20)`), default 20 ms.
+Contract check: frozen C6 already defines `await_chain` and `threshold_ms` (as well as
+`coro`, `blocked_ms`, `file`, `line`, `ts`, `thread_id`, `task`), and the fixture already
+contains them; no schema change is needed. The in-flight socket event adds only the
+optional `"type":"blocker"` field, allowed by the Versioning additive-fields rule.
+Verified live (2026-12-28): three `/block` requests produced three events at
+`app.py:block:18` (50.5-57.6 ms, threshold 20 ms); `/wait` and 320 concurrent `/fast`
+requests with chaos worker threads enabled produced zero blocker events; a second attach
+at threshold 10 ms worked and detach cleanup left tool/event/thread state clean. Unit
+tests cover 50 ms block with blocking line, nested coroutines (one alert), `await
+asyncio.sleep`, repeated blocks, cancellation via `PY_THROW`, quick cancellation state
+cleanup, threshold filtering, `DISABLE` return contract, validation, re-attach with
+`restart_events`, and attach/detach twice.

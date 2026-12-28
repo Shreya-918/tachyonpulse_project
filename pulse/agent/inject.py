@@ -17,6 +17,7 @@ Layer: ``pulse.agent`` (C0). Imports only the standard library and ``psutil``.
 from __future__ import annotations
 
 import json
+import math
 import secrets
 import shutil
 import socket
@@ -34,6 +35,7 @@ import psutil
 MONITOR_PATH = Path(__file__).resolve().with_name("monitor.py")
 INJECT_TIMEOUT_S = 8.0
 DETACH_TIMEOUT_S = 3.0
+DEFAULT_BLOCK_THRESHOLD_MS = 20.0
 _ACCEPT_POLL_S = 0.05
 _SOCKET_POLL_S = 0.05
 
@@ -46,11 +48,12 @@ MONITOR_PATH = __MONITOR_PATH__
 PORT = __PORT__
 TOKEN = __TOKEN__
 HOST = __HOST__
+THRESHOLD_MS = __THRESHOLD_MS__
 
 spec = importlib.util.spec_from_file_location("_tachyonpulse_monitor", MONITOR_PATH)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-module.start_agent(PORT, TOKEN, host=HOST)
+module.start_agent(PORT, TOKEN, host=HOST, block_threshold_ms=THRESHOLD_MS)
 """
 
 
@@ -71,19 +74,35 @@ class AgentHello:
     latency_ms: float
 
 
+def _validate_threshold(block_threshold_ms: float) -> float:
+    if isinstance(block_threshold_ms, bool) or not isinstance(
+        block_threshold_ms, (int, float)
+    ):
+        raise TypeError(
+            f"block_threshold_ms must be a positive number, got {block_threshold_ms!r}"
+        )
+    value = float(block_threshold_ms)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"block_threshold_ms must be > 0, got {block_threshold_ms!r}")
+    return value
+
+
 def build_bootstrap_source(
     port: int,
     token: str,
     *,
     host: str = "127.0.0.1",
     monitor_path: str | Path = MONITOR_PATH,
+    block_threshold_ms: float = DEFAULT_BLOCK_THRESHOLD_MS,
 ) -> str:
     """Return the self-contained script handed to ``sys.remote_exec``."""
+    threshold = _validate_threshold(block_threshold_ms)
     return (
         BOOTSTRAP_TEMPLATE.replace("__MONITOR_PATH__", repr(str(monitor_path)))
         .replace("__PORT__", repr(int(port)))
         .replace("__TOKEN__", repr(token))
         .replace("__HOST__", repr(host))
+        .replace("__THRESHOLD_MS__", repr(threshold))
     )
 
 
@@ -367,12 +386,14 @@ def inject_agent(
     *,
     timeout_s: float = INJECT_TIMEOUT_S,
     host: str = "127.0.0.1",
+    block_threshold_ms: float = DEFAULT_BLOCK_THRESHOLD_MS,
 ) -> InjectedAgent:
     """Inject the monitoring agent into ``pid`` and wait for its ``hello`` handshake."""
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         raise ValueError(f"pid must be a positive integer, got {pid!r}")
     if isinstance(timeout_s, bool) or timeout_s <= 0:
         raise ValueError(f"timeout_s must be > 0, got {timeout_s!r}")
+    threshold_ms = _validate_threshold(block_threshold_ms)
     remote_exec = getattr(sys, "remote_exec", None)
     if remote_exec is None:
         raise InjectionError("sys.remote_exec is unavailable in this Python interpreter")
@@ -393,7 +414,12 @@ def inject_agent(
         token = secrets.token_urlsafe(24)
         script_path = temp_dir / "bootstrap.py"
         script_path.write_text(
-            build_bootstrap_source(port, token, host=host),
+            build_bootstrap_source(
+                port,
+                token,
+                host=host,
+                block_threshold_ms=threshold_ms,
+            ),
             encoding="utf-8",
             newline="\n",
         )

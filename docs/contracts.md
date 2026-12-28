@@ -179,7 +179,9 @@ One compact JSON object per line:
 
 Rules: appended in time order, flushed immediately, never rewritten. A consumer may
 read the file from the start each time; it is small (rate-limited to one event per
-coroutine per threshold breach).
+coroutine per threshold breach). Events in flight on the agent socket carry the optional
+additive field `"type":"blocker"`; the fields above are unchanged and unknown fields are
+ignored per the Versioning rule.
 
 ---
 
