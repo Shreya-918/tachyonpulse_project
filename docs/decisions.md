@@ -57,3 +57,13 @@ and ≤300 ms latency is enough for a 20 ms threshold alert.
 Decision: emit exactly `{name, value, children}` and nothing required beyond it.
 Why: lets the UI use the library directly and keeps the Rust/Python engines comparable
 byte-for-byte in tests.
+
+**ADR-009 — Normalize task markers at the presentation boundary, not in C2/C3.**
+Decision: keep `<task>:Task-N:0` raw in folded files and `build_tree`, then map it to a
+`[task N]` band in `pulse.engine.tasks.normalize_task_tree` before the server returns
+C3 trees over HTTP/WS.
+Why: folded stacks and the frozen C3 fixture stay byte-identical across Python, Rust
+and stdlib baselines, while the dashboard gets readable task bands under their OS
+thread without changing `value` semantics. `async_only_tree` prunes non-task branches
+and recomputes ancestor totals only for the optional view; the default tree always
+keeps the full sample count.

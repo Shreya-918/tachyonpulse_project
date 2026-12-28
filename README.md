@@ -8,7 +8,9 @@ sessions, and streams a live flamegraph to a React dashboard.
 
 > Status: **Week 2 in progress** — Week 1 walking skeleton (T1.1–T1.11) complete;
 > T2.1 async-aware mode with pre-flight event-loop probe and automatic thread-mode
-> fallback complete (CLI, C5/C7 metadata, C4 WebSocket meta, dashboard badge).
+> fallback complete (CLI, C5/C7 metadata, C4 WebSocket meta, dashboard badge);
+> T2.2 task tree rendering complete (`[task N]` bands grouped by OS thread, optional
+> async-only view, full await chain and task id on node click).
 > See `docs/spike-report.md` and `docs/contracts.md` for the evidence and frozen contracts.
 
 ---
@@ -19,6 +21,7 @@ sessions, and streams a live flamegraph to a React dashboard.
 |---|---|
 | Attach to a live PID and sample Python stacks (~1 kHz) | `pulse/agent/` |
 | Async-aware coroutine stack reconstruction | `pulse/agent/sampler.py` |
+| Task tree rendering: `[task N]` bands, await chain, async-only view | `pulse/engine/tasks.py`, `pulse/ui/` |
 | Event-loop pre-flight probe with automatic thread-mode fallback | `pulse/agent/probe.py` |
 | Event-loop blocker detection via `sys.monitoring` (>20 ms) | `pulse/agent/monitor.py` |
 | Folded stacks, trees, snapshots, diff engine | `pulse/engine/` |

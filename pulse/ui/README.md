@@ -19,7 +19,7 @@ The dev server proxies `/api`, `/health`, and `/ws` to `http://127.0.0.1:8050`
 `VITE_API_BASE` and `VITE_WS_BASE`.
 
 ```powershell
-npm test         # vitest + testing-library (14 tests)
+npm test         # vitest + testing-library (23 tests)
 npm run build    # production bundle in pulse/ui/dist/
 ```
 
@@ -35,6 +35,7 @@ src/
   components/SessionPicker.jsx      # session dropdown + manifest facts
   components/StatsBar.jsx           # seq, samples, rate, errors, badges
   components/FlameGraph.jsx         # d3-flame-graph wrapper
+  lib/taskTree.js                   # task-band helpers + async-only pruning
 ```
 
 ## Behaviour
@@ -49,6 +50,11 @@ src/
   heartbeat, the async-aware badge, and the C7 fallback badge when present.
 - Loading, empty (no sessions / no samples yet), and stream-error states are explicit;
   a later stream error keeps the last flamegraph visible.
-- Clicking a frame shows its name and sample count below the graph.
+- Clicking a frame shows its name, sample count, the nearest task band id, and the full
+  stack / await chain from the thread root down to the clicked frame.
+- T2.2 task tree rendering: synthetic `<task>:Task-N:0` frames arrive from the backend
+  as `[task N]` bands under their OS thread. The "Async only" toggle keeps only task
+  branches (and is disabled when the capture has no task bands); root and thread totals
+  are recomputed from the kept children.
 
 Future tasks add diff view, alerts, search/filter UI, hung-process viewer, and export.

@@ -32,6 +32,8 @@ def test_load_folded_tree_parses_chunks_and_checks_root_total(tmp_path: Path) ->
     assert len(files) == 1
     assert samples == 4063
     assert tree["value"] == 4063
+    assert smoke.tree_has_frame(tree, "[task 30]")
+    assert not smoke.tree_has_frame(tree, "<task>:Task-30:0")
 
 
 def test_load_folded_tree_rejects_missing_or_empty_chunks(tmp_path: Path) -> None:

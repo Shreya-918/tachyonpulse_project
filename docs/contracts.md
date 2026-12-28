@@ -96,6 +96,12 @@ Rules:
 - The root's `value` must equal the sum of all stack counts in the source data.
 - Optional per-node field `delta` (integer, signed) is allowed **only** in diff trees.
 - No other required fields; extra fields must be ignored by consumers.
+- Presentation normalization (T2.2): `pulse.server` replaces synthetic
+  `<task>:Task-N:<offset>` names with `[task N]` bands (multi-parent names keep their
+  annotation as `[task N (P parents)]`) before returning a C3 tree over HTTP or C4
+  WebSocket `frame`. Task bands remain children of their `tid:<id>` OS-thread root.
+  Values are unchanged, so the root `value` still equals the sample count; the raw C2
+  marker and the canonical `build_tree` output are untouched.
 
 ---
 

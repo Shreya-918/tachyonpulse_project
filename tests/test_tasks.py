@@ -156,7 +156,7 @@ def test_normalize_merges_branches_that_collide_after_renaming() -> None:
 
 
 def test_normalize_preserves_canonical_build_tree_and_fixture_totals() -> None:
-    raw = build_tree(parse_line("tid:3636;<task>:Task-30:0;app.py:block:18 63"))
+    raw = build_tree(stacks("tid:3636;<task>:Task-30:0;app.py:block:18 63"))
     assert [child["name"] for child in raw["children"]] == ["tid:3636"]
 
     normalized = normalize_task_tree(raw)

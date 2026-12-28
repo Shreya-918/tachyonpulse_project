@@ -3,6 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App.jsx";
 
+// jsdom has no SVG transform list; d3-interpolate reads it when d3-flame-graph
+// transitions a frame's `transform` attribute on a tree update.
+if (typeof SVGElement !== "undefined" && !SVGElement.prototype.transform) {
+  Object.defineProperty(SVGElement.prototype, "transform", {
+    configurable: true,
+    value: { baseVal: { consolidate: () => null } },
+  });
+}
+
 class FakeWebSocket {
   static instances = [];
 
@@ -60,6 +69,33 @@ const TREE = {
   value: 100,
   children: [
     { name: "tid:1", value: 100, children: [{ name: "app.py:block:18", value: 100, children: [] }] },
+  ],
+};
+
+const ASYNC_TREE = {
+  name: "root",
+  value: 100,
+  children: [
+    {
+      name: "tid:14488",
+      value: 100,
+      children: [
+        {
+          name: "[task 41]",
+          value: 60,
+          children: [
+            {
+              name: "routing.py:run_endpoint_function:388",
+              value: 60,
+              children: [
+                { name: "app.py:block:18", value: 60, children: [] },
+              ],
+            },
+          ],
+        },
+        { name: "app.py:cpu:22", value: 40, children: [] },
+      ],
+    },
   ],
 };
 
@@ -217,6 +253,96 @@ describe("App dashboard", () => {
     );
     expect(screen.getByText("thread mode (no event loop found)")).toBeTruthy();
     expect(screen.queryByText("async-aware")).toBeNull();
+  });
+
+  it("shows the full await chain and task id when a task frame is clicked", async () => {
+    const socket = await renderWithSession([
+      { ...SESSION, async_aware: true, async_mode: "running", fallback: false },
+    ]);
+    act(() => socket.emitOpen());
+    act(() =>
+      socket.emitMessage({
+        type: "frame",
+        seq: 1,
+        tree: ASYNC_TREE,
+        meta: { samples: 100, rate_hz: 500, errors: 0, captured_at: "t1" },
+      }),
+    );
+
+    const graph = screen.getByTestId("flamegraph");
+    await waitFor(() => expect(graph.textContent).toContain("app.py:block:18"));
+    const blockNode = Array.from(graph.querySelectorAll("g.frame")).find((node) =>
+      node.textContent.includes("app.py:block:18"),
+    );
+    expect(blockNode).toBeTruthy();
+
+    act(() => {
+      blockNode.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    const details = screen.getByLabelText("Selected frame");
+    expect(details.textContent).toContain("app.py:block:18");
+    expect(details.textContent).toContain("60 samples");
+    expect(details.textContent).toContain("Task: [task 41] (task id 41)");
+    expect(details.textContent).toContain("Await chain:");
+    expect(details.textContent).toContain(
+      "tid:14488 → [task 41] → routing.py:run_endpoint_function:388 → app.py:block:18",
+    );
+  });
+
+  it("offers an async-only toggle that hides non-task branches", async () => {
+    const socket = await renderWithSession([
+      { ...SESSION, async_aware: true, async_mode: "running", fallback: false },
+    ]);
+    act(() => socket.emitOpen());
+    act(() =>
+      socket.emitMessage({
+        type: "frame",
+        seq: 1,
+        tree: ASYNC_TREE,
+        meta: { samples: 100, rate_hz: 500, errors: 0, captured_at: "t1" },
+      }),
+    );
+
+    const graph = screen.getByTestId("flamegraph");
+    await waitFor(() => expect(graph.textContent).toContain("app.py:cpu:22"));
+    const toggle = screen.getByRole("checkbox", { name: "Async only" });
+    expect(toggle.disabled).toBe(false);
+
+    act(() => {
+      toggle.click();
+    });
+
+    expect(toggle.checked).toBe(true);
+    await waitFor(() => expect(graph.textContent).not.toContain("app.py:cpu:22"));
+    expect(graph.textContent).toContain("app.py:block:18");
+    expect(within(screen.getByLabelText("Stream stats")).getByText("100")).toBeTruthy();
+
+    act(() => {
+      toggle.click();
+    });
+    expect(toggle.checked).toBe(false);
+    await waitFor(() => expect(graph.textContent).toContain("app.py:cpu:22"));
+  });
+
+  it("disables async-only mode for captures without task bands", async () => {
+    const socket = await renderWithSession([
+      { ...SESSION, async_aware: false, async_mode: null, fallback: true },
+    ]);
+    act(() => socket.emitOpen());
+    act(() =>
+      socket.emitMessage({
+        type: "frame",
+        seq: 1,
+        tree: TREE,
+        meta: { samples: 100, rate_hz: 500, errors: 0, captured_at: "t1" },
+      }),
+    );
+
+    const toggle = screen.getByRole("checkbox", { name: "Async only" });
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.checked).toBe(false);
+    expect(screen.getByText("No asyncio task bands in this capture")).toBeTruthy();
   });
 
   it("shows a stream error before the first frame as an error state", async () => {
