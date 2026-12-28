@@ -40,6 +40,7 @@ from pydantic import (
 
 from pulse import __version__
 from pulse.engine.folded import FoldedParseError, parse_file
+from pulse.engine.tasks import normalize_task_tree
 from pulse.engine.tree import TreeNode, build_tree
 from pulse.server.ws import DEFAULT_HEARTBEAT_S, StreamHub, StreamSnapshot
 
@@ -359,7 +360,7 @@ class SessionManager:
             paths = sorted(chunk_dir.glob("*.folded")) if chunk_dir.is_dir() else []
         try:
             stacks = itertools.chain.from_iterable(parse_file(path) for path in paths)
-            return build_tree(stacks)
+            return normalize_task_tree(build_tree(stacks))
         except FoldedParseError as exc:
             raise SessionStoreError(f"cannot build tree for {session_id}: {exc}") from exc
 
@@ -376,7 +377,7 @@ class SessionManager:
             stacks = itertools.chain.from_iterable(
                 parse_file(path) for path in folded_paths
             )
-            tree = build_tree(stacks)
+            tree = normalize_task_tree(build_tree(stacks))
         except FoldedParseError as exc:
             raise SessionStoreError(f"cannot build tree for {session_id}: {exc}") from exc
 

@@ -5,6 +5,11 @@ import FlameGraph from "./components/FlameGraph.jsx";
 import SessionPicker from "./components/SessionPicker.jsx";
 import StatsBar from "./components/StatsBar.jsx";
 import { useFlamegraphSocket } from "./hooks/useFlamegraphSocket.js";
+import {
+  asyncOnlyTree,
+  containsTaskBand,
+  taskIdFromName,
+} from "./lib/taskTree.js";
 
 function isRenderableTree(tree) {
   if (!tree || typeof tree !== "object") {
@@ -24,12 +29,48 @@ function Message({ title, detail, tone = "neutral" }) {
   );
 }
 
+function SelectionDetails({ selection }) {
+  const path =
+    Array.isArray(selection.path) && selection.path.length > 0
+      ? selection.path
+      : [{ name: selection.name, value: selection.value }];
+  const stack = path.filter((node) => node.name !== "root");
+  let taskBand = null;
+  for (const node of stack) {
+    if (taskIdFromName(node.name) !== null) {
+      taskBand = node;
+    }
+  }
+  const taskId = taskBand ? taskIdFromName(taskBand.name) : null;
+
+  return (
+    <div className="selection" role="status" aria-label="Selected frame">
+      <p>
+        Selected: <code>{selection.name}</code> -{" "}
+        {selection.value.toLocaleString()} samples
+      </p>
+      {taskBand && (
+        <p>
+          Task: <code>{taskBand.name}</code> (task id <code>{taskId}</code>)
+        </p>
+      )}
+      {stack.length > 0 && (
+        <p>
+          {taskBand ? "Await chain" : "Stack path"}:{" "}
+          <code>{stack.map((node) => node.name).join(" → ")}</code>
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   const [sessions, setSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [sessionsError, setSessionsError] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [selectedNode, setSelectedNode] = useState(null);
+  const [asyncOnly, setAsyncOnly] = useState(false);
 
   const loadSessions = useCallback(async (signal) => {
     setSessionsLoading(true);
@@ -63,6 +104,7 @@ export default function App() {
 
   useEffect(() => {
     setSelectedNode(null);
+    setAsyncOnly(false);
   }, [selectedId]);
 
   const manifest = useMemo(
@@ -82,6 +124,23 @@ export default function App() {
   const handleSelectNode = useCallback((node) => {
     setSelectedNode(node);
   }, []);
+
+  const handleAsyncOnlyChange = useCallback((event) => {
+    setAsyncOnly(event.target.checked);
+    setSelectedNode(null);
+  }, []);
+
+  const streamTree = stream.frame?.tree ?? null;
+  const hasTasks = useMemo(() => containsTaskBand(streamTree), [streamTree]);
+  const displayTree = useMemo(() => {
+    if (!streamTree) {
+      return null;
+    }
+    if (asyncOnly && hasTasks) {
+      return asyncOnlyTree(streamTree);
+    }
+    return streamTree;
+  }, [streamTree, asyncOnly, hasTasks]);
 
   return (
     <div className="app">
@@ -141,13 +200,24 @@ export default function App() {
             />
           ) : (
             <>
-              <FlameGraph tree={stream.frame.tree} onSelect={handleSelectNode} />
-              {selectedNode && (
-                <p className="selection">
-                  Selected: <code>{selectedNode.name}</code> -{" "}
-                  {selectedNode.value.toLocaleString()} samples
-                </p>
-              )}
+              <div className="graph-toolbar">
+                <label className="toggle">
+                  <input
+                    type="checkbox"
+                    checked={asyncOnly && hasTasks}
+                    onChange={handleAsyncOnlyChange}
+                    disabled={!hasTasks}
+                  />
+                  Async only
+                </label>
+                <span className="graph-hint">
+                  {hasTasks
+                    ? "Task bands are grouped under their OS thread"
+                    : "No asyncio task bands in this capture"}
+                </span>
+              </div>
+              <FlameGraph tree={displayTree} onSelect={handleSelectNode} />
+              {selectedNode && <SelectionDetails selection={selectedNode} />}
             </>
           )}
         </section>

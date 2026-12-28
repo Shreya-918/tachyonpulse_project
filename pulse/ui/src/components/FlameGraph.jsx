@@ -27,6 +27,21 @@ function useElementWidth(ref) {
   return width;
 }
 
+function selectedFromItem(item) {
+  const data = item?.data ?? item ?? {};
+  const path = [];
+  let current = item;
+  while (current) {
+    const currentData = current.data ?? current;
+    if (currentData && typeof currentData.name === "string") {
+      path.push({ name: currentData.name, value: currentData.value });
+    }
+    current = current.parent;
+  }
+  path.reverse();
+  return { name: data.name, value: data.value, path };
+}
+
 export default function FlameGraph({ tree, onSelect }) {
   const containerRef = useRef(null);
   const chartRef = useRef(null);
@@ -56,9 +71,7 @@ export default function FlameGraph({ tree, onSelect }) {
           .defaultFlamegraphTooltip()
           .text((item) => `${item.data.name}: ${item.data.value} samples`),
       )
-      .onClick((item) =>
-        onSelectRef.current?.({ name: item.data.name, value: item.data.value }),
-      );
+      .onClick((item) => onSelectRef.current?.(selectedFromItem(item)));
     chartRef.current = chart;
     return () => {
       chartRef.current = null;

@@ -41,6 +41,7 @@ if str(ROOT) not in sys.path:
 
 from pulse.engine.folded import FoldedParseError, parse_file
 from pulse.engine.report import render_static
+from pulse.engine.tasks import normalize_task_tree
 from pulse.engine.tree import TreeNode, build_tree
 
 CHAOS_RUN = ROOT / "targets" / "chaos_app" / "run.py"
@@ -167,7 +168,7 @@ def load_folded_tree(session_dir: Path) -> tuple[TreeNode, tuple[Path, ...], int
     total = sum(count for _frames, count in stacks)
     if total <= 0:
         raise SmokeError("folded chunks contain zero samples")
-    tree = build_tree(stacks)
+    tree = normalize_task_tree(build_tree(stacks))
     if tree["value"] <= 0:
         raise SmokeError(f"tree root value is not positive: {tree['value']}")
     if tree["value"] != total:

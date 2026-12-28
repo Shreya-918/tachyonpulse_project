@@ -207,10 +207,51 @@ select:disabled {
   display: block;
 }
 
+.graph-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.6rem;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.toggle input {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.toggle:has(input:disabled) {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.graph-hint {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
 .selection {
   margin: 0.75rem 0 0;
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+.selection p {
+  margin: 0.3rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.selection p:first-child {
+  margin-top: 0;
 }
 
 .selection code {

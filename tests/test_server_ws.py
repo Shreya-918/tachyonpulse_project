@@ -16,6 +16,7 @@ FIXTURE_TREE = ROOT / "fixtures" / "contracts" / "tree.json"
 SESSION_ID = "s_20261219T100000_4242"
 
 sys.path.insert(0, str(ROOT))
+from pulse.engine.tasks import normalize_task_tree
 from pulse.server.app import create_app
 from pulse.server.ws import filter_tree, offer_latest
 
@@ -96,7 +97,9 @@ def test_ws_sends_heartbeat_when_idle(tmp_path) -> None:
 
 def test_ws_subscribe_sends_c3_frame_and_c4_meta(tmp_path) -> None:
     write_session(tmp_path)
-    expected_tree = json.loads(FIXTURE_TREE.read_text(encoding="utf-8"))
+    expected_tree = normalize_task_tree(
+        json.loads(FIXTURE_TREE.read_text(encoding="utf-8"))
+    )
 
     app = create_app(tmp_path)
     with TestClient(app) as client, client.websocket_connect("/ws/stream") as ws:
@@ -106,6 +109,9 @@ def test_ws_subscribe_sends_c3_frame_and_c4_meta(tmp_path) -> None:
     assert message["type"] == "frame"
     assert message["seq"] == 1
     assert message["tree"] == expected_tree
+    assert message["tree"]["value"] == 4063
+    assert "[task 30]" in json.dumps(message["tree"])
+    assert "<task>:Task-30:0" not in json.dumps(message["tree"])
     assert set(message["meta"]) == META_KEYS
     assert message["meta"] == {
         "samples": 4063,

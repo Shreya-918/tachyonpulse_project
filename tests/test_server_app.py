@@ -22,6 +22,7 @@ RUN = ROOT / "targets" / "chaos_app" / "run.py"
 SESSION_ID_RE = re.compile(r"^s_\d{8}T\d{6}_\d+$")
 
 sys.path.insert(0, str(ROOT))
+from pulse.engine.tasks import normalize_task_tree
 from pulse.server.app import create_app
 
 C5_FIELDS = {
@@ -156,13 +157,17 @@ def test_tree_endpoint_matches_c3_fixture(tmp_path) -> None:
     run_dir = tmp_path / session_id
     write_manifest(run_dir)
     shutil.copyfile(FIXTURE_FOLDED, run_dir / "chunks" / "000001.folded")
+    fixture = json.loads(FIXTURE_TREE.read_text(encoding="utf-8"))
 
     app = create_app(tmp_path)
     with TestClient(app) as client:
         response = client.get(f"/api/sessions/{session_id}/tree")
         assert response.status_code == 200
-        assert response.json() == json.loads(FIXTURE_TREE.read_text(encoding="utf-8"))
-        assert response.json()["value"] == 4063
+        tree = response.json()
+        assert tree == normalize_task_tree(fixture)
+        assert tree["value"] == 4063
+        assert "<task>:Task-30:0" not in json.dumps(tree)
+        assert "[task 30]" in json.dumps(tree)
 
 
 def test_tree_merges_multiple_chunks(tmp_path) -> None:
