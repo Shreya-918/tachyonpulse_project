@@ -35,8 +35,8 @@ Record each result in `docs/spike-report.md`.
 | ID | Task | Output |
 |---|---|---|
 | T2.1 | async-aware + auto-fallback | `pulse/agent/probe.py`, `Sampler._preflight_async`, C5/C7/C4 fallback metadata, dashboard badge |
-| T2.2 | task tree rendering | planned |
-| T2.3 | injection agent | planned |
+| T2.2 | task tree rendering | `pulse/engine/tasks.py` + `pulse/ui/src/lib/taskTree.js`: `[task N]` bands under `tid:` threads, async-only view, await chain on click |
+| T2.3 | injection agent | `pulse/agent/inject.py` + `pulse/agent/monitor.py`: temp bootstrap via `sys.remote_exec`, token-checked loopback JSONL `hello`/`bye`, daemon control thread, `sys.monitoring` tool reserve + detach cleanup |
 | T2.4 | blocker detector | planned |
 | T2.5 | blocker events (C6) | planned |
 | T2.6 | overhead audit | planned |
@@ -55,5 +55,10 @@ Hung-process dump command · hardening · viva notes
 - `--async-aware` and `--all-threads` are mutually exclusive.
 - `--async-aware` on a non-async target: 100% error, empty output → must auto-fallback.
 - `sys.remote_exec` scripts have **no `__file__`**.
+- `sys.remote_exec` scripts execute on the target main thread at its next safe point;
+  a main thread blocked in `time.sleep` delays payload execution until the sleep ends.
+- `sys.monitoring` exposes tool ids 0–5 (`DEBUGGER_ID=0`, `COVERAGE_ID=1`,
+  `PROFILER_ID=2`, `OPTIMIZER_ID=5`); `get_tool`, `use_tool_id`, `set_events`,
+  `register_callback`, `clear_tool_id` and `free_tool_id` were verified on 3.15.2.
 - `--diff-flamegraph` requires a **binary** baseline, not folded.
 - uvicorn may spawn a child; only the serving PID accepts attach.

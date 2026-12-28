@@ -67,3 +67,28 @@ and stdlib baselines, while the dashboard gets readable task bands under their O
 thread without changing `value` semantics. `async_only_tree` prunes non-task branches
 and recomputes ancestor totals only for the optional view; the default tree always
 keeps the full sample count.
+
+**ADR-010 — In-target agent handshake over loopback TCP + JSONL with token.**
+Decision: `pulse/agent/inject.py` binds `127.0.0.1:0`, bakes the port, token and the
+absolute path of `pulse/agent/monitor.py` into a temporary bootstrap script (no
+`__file__`), injects it with `sys.remote_exec`, and waits for a token- and PID-checked
+JSONL `hello` on the accepted socket. The bootstrap loads `monitor.py` and starts a
+daemon `pulse-agent` thread so the target main thread returns immediately. That thread
+reserves a free `sys.monitoring` tool id (preferring 4, 3, 5, 2, 1, 0; events stay at 0
+in T2.3) and registers lifecycle callbacks for T2.4. On `detach` or controller EOF it
+runs `set_events(tool, 0)`, clears callbacks, clears and frees the tool id, sends
+`bye`, and closes the socket. The controller cleans its temp dir on failure, detach or
+close and detects target exit before/after hello as a clear error/EOF.
+Why: a loopback socket gives immediate event delivery and an explicit detach
+acknowledgement that a one-shot marker file cannot; the token guards against stray
+local connections; baking every path avoids remote-exec's missing `__file__`. Keeping
+events at zero means T2.3 adds no timing overhead. C6 `blockers.jsonl` remains the
+server-facing record (ADR-007); T2.4/T2.5 will emit detector events through this
+channel and persist/alert them there.
+Verified on 2026-12-28: injection into the live chaos app returns `hello` in ~0.1 s;
+detach leaves `get_tool(tool) is None`, `get_events(tool) == 0`, and the id reacquirable
+in a follow-up `sys.remote_exec` probe, with no `pulse-agent` thread left and the
+target still serving `/health`. Injection during an active 500 Hz async-aware capture
+also succeeded (`tool_id=4`, `hello` in 136 ms; capture finished 750 samples, 0 errors,
+0.00% error rate). A target blocked in `time.sleep` delays payload execution (observed
+4.07 s for a 4 s sleep), so handshakes time out rather than lie.
