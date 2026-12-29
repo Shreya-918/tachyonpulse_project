@@ -283,3 +283,147 @@ select:disabled {
 .message-error strong {
   color: var(--error);
 }
+
+.badge-info {
+  color: var(--accent);
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.alert-toast {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.alert-toast-body {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0.75rem 1rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.alert-toast-dismiss {
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0.75rem 1rem;
+}
+
+.alert-severity-low {
+  border-left: 4px solid var(--accent);
+}
+
+.alert-severity-medium {
+  border-left: 4px solid var(--warn);
+}
+
+.alert-severity-high {
+  border-left: 4px solid var(--error);
+}
+
+.alert-timeline {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.alert-timeline-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.alert-timeline-header h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.alert-count {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.alert-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.alert-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.alert-item {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  text-align: left;
+  font-size: 0.84rem;
+  padding: 0.55rem 0.7rem;
+  border-left-width: 4px;
+}
+
+.alert-item.alert-selected {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.alert-severity-label {
+  text-transform: uppercase;
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+}
+
+.alert-severity-label.alert-severity-low {
+  border-left: 0;
+  color: var(--accent);
+}
+
+.alert-severity-label.alert-severity-medium {
+  border-left: 0;
+  color: var(--warn);
+}
+
+.alert-severity-label.alert-severity-high {
+  border-left: 0;
+  color: var(--error);
+}
+
+.alert-location,
+.alert-duration,
+.alert-coro {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.alert-task,
+.alert-ts {
+  color: var(--muted);
+}
+
+.flamegraph g.frame.frame-alert rect {
+  stroke: #fde047;
+  stroke-width: 2.5px;
+}

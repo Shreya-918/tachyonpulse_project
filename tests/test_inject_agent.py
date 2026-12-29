@@ -155,7 +155,11 @@ def spawn_sleep_target(
 
 
 def inspect_monitoring(pid: int, tool_id: int, timeout_s: float = 5.0) -> dict:
-    with tempfile.TemporaryDirectory(prefix="t23-probe-") as temp_dir:
+    # The probe process writes marker.json; Windows can briefly hold a handle while
+    # the directory is being torn down, so cleanup errors are safe to ignore.
+    with tempfile.TemporaryDirectory(
+        prefix="t23-probe-", ignore_cleanup_errors=True
+    ) as temp_dir:
         marker = Path(temp_dir) / "marker.json"
         script = Path(temp_dir) / "inspect.py"
         source = INSPECT_TEMPLATE.replace("__TOOL__", repr(tool_id)).replace(
@@ -331,9 +335,15 @@ def test_blocker_events_live_blocks_fast_load_and_reattach(chaos) -> None:
             assert event.get("type") == "blocker", event
             events.append(event)
         assert len(events) == 3, events
+        assert len({event["id"] for event in events}) == 3
         for event in events:
             assert event["coro"] == "block"
+            assert event["co_qualname"] == "block"
             assert event["await_chain"][-1] == "block"
+            assert event["await_chain_qualnames"][-1] == "block"
+            assert event["await_chain_files"][-1] == "app.py"
+            assert len(event["await_chain_qualnames"]) == len(event["await_chain"])
+            assert len(event["await_chain_files"]) == len(event["await_chain"])
             assert event["file"] == "app.py"
             assert event["line"] == 18
             assert event["threshold_ms"] == 20

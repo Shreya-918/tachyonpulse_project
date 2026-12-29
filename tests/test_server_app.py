@@ -23,7 +23,7 @@ SESSION_ID_RE = re.compile(r"^s_\d{8}T\d{6}_\d+$")
 
 sys.path.insert(0, str(ROOT))
 from pulse.engine.tasks import normalize_task_tree
-from pulse.server.app import create_app
+from pulse.server.app import SessionCreate, SessionManager, create_app
 
 C5_FIELDS = {
     "id",
@@ -36,6 +36,8 @@ C5_FIELDS = {
     "async_aware",
     "async_mode",
     "fallback",
+    "blocker",
+    "blocker_threshold_ms",
     "total_samples",
     "folded",
     "binary",
@@ -115,6 +117,8 @@ def write_manifest(
         "async_aware": False,
         "async_mode": None,
         "fallback": False,
+        "blocker": False,
+        "blocker_threshold_ms": None,
         "total_samples": 4063,
         "folded": f"runs/{sid}/chunks/000001.folded",
         "binary": f"runs/{sid}/samples.bin",
@@ -266,6 +270,9 @@ def test_unknown_or_invalid_session_ids_are_404(tmp_path, session_id: str) -> No
         {"pid": 123, "async_mode": "bogus"},
         {"pid": 123, "label": "C"},
         {"pid": 123, "unexpected": 1},
+        {"pid": 123, "blocker_threshold_ms": 20},
+        {"pid": 123, "blocker": True, "blocker_threshold_ms": 0},
+        {"pid": 123, "blocker": True, "blocker_threshold_ms": -5},
     ],
 )
 def test_post_validation_rejects_bad_requests(tmp_path, payload: dict) -> None:
@@ -273,6 +280,23 @@ def test_post_validation_rejects_bad_requests(tmp_path, payload: dict) -> None:
     with TestClient(app) as client:
         response = client.post("/api/sessions", json=payload)
     assert response.status_code == 422
+
+
+def test_command_for_adds_blocker_flags_only_when_opted_in(tmp_path) -> None:
+    manager = SessionManager(tmp_path)
+    plain = manager._command_for(SessionCreate(pid=123))
+    assert "--blocker" not in plain
+    assert "--blocker-threshold-ms" not in plain
+
+    enabled = manager._command_for(
+        SessionCreate(pid=123, blocker=True, blocker_threshold_ms=12.5)
+    )
+    assert enabled[-2:] == ["--blocker-threshold-ms", "12.5"]
+    assert "--blocker" in enabled
+
+    defaulted = manager._command_for(SessionCreate(pid=123, blocker=True))
+    assert "--blocker" in defaulted
+    assert "--blocker-threshold-ms" not in defaulted
 
 
 def test_post_unknown_target_returns_400_without_creating_session(tmp_path) -> None:

@@ -26,6 +26,7 @@ export default function StatsBar({ status, frame, heartbeatAt, manifest, error }
   const meta = frame?.meta ?? {};
   const statusLabel = STATUS_LABELS[status] ?? status;
   const fallback = meta.fallback === true || manifest?.fallback === true;
+  const blockerOn = manifest?.blocker === true;
   return (
     <section className="stats-bar" aria-label="Stream stats">
       <div className="stats-grid">
@@ -49,6 +50,18 @@ export default function StatsBar({ status, frame, heartbeatAt, manifest, error }
         )}
         {manifest?.async_aware === true && !fallback && (
           <span className="badge badge-ok">async-aware</span>
+        )}
+        {blockerOn && (
+          <span
+            className="badge badge-info"
+            title={
+              typeof manifest?.blocker_threshold_ms === "number"
+                ? `threshold ${manifest.blocker_threshold_ms} ms`
+                : undefined
+            }
+          >
+            blocker detection on
+          </span>
         )}
         {error && (
           <span className="badge badge-error" role="status">

@@ -128,6 +128,12 @@ def test_attach_by_port_creates_session(server, tmp_path, capsys) -> None:
     assert "samples  " in out
     assert "folded   " in out
     assert "binary   " in out
+    # Blocker detection is opt-in: a default attach records it as off and leaves the
+    # always-created C6 file empty.
+    assert manifest["blocker"] is False
+    assert manifest["blocker_threshold_ms"] is None
+    assert (run_dir / "blockers.jsonl").read_bytes() == b""
+    assert "blocker  on" not in out
 
 
 def test_attach_by_pid_creates_session(server, tmp_path) -> None:
@@ -149,6 +155,69 @@ def test_attach_unknown_port_fails_without_creating_anything(tmp_path, capsys) -
     err = capsys.readouterr().err
     assert "pulse attach:" in err
     assert list(tmp_path.iterdir()) == []
+
+
+def test_blocker_flags_are_opt_in_and_validated() -> None:
+    defaults = build_parser().parse_args(["attach", "--pid", "1"])
+    assert defaults.blocker is False
+    assert defaults.blocker_threshold_ms == 20.0
+
+    enabled = build_parser().parse_args(
+        ["stream", "--pid", "1", "--blocker", "--blocker-threshold-ms", "12.5"]
+    )
+    assert enabled.blocker is True
+    assert enabled.blocker_threshold_ms == 12.5
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["attach", "--help"])
+    assert excinfo.value.code == 0
+    for bad in ("0", "-5", "nan", "inf", "abc"):
+        with pytest.raises(SystemExit) as excinfo:
+            build_parser().parse_args(
+                ["attach", "--pid", "1", "--blocker", "--blocker-threshold-ms", bad]
+            )
+        assert excinfo.value.code == 2
+
+
+def test_attach_blocker_injection_failure_warns_but_capture_succeeds(
+    server, tmp_path, monkeypatch, capsys
+) -> None:
+    from pulse.agent import inject as inject_module
+    from pulse.agent.inject import InjectionError
+
+    def fail(*_args, **_kwargs):
+        raise InjectionError("agent refused")
+
+    monkeypatch.setattr(inject_module, "inject_agent", fail)
+    port, _ = server
+    code = main(
+        [
+            "attach",
+            "--port",
+            str(port),
+            "--rate",
+            "250",
+            "-d",
+            "1",
+            "--blocker",
+            "--blocker-threshold-ms",
+            "15",
+            "--out",
+            str(tmp_path),
+        ]
+    )
+    assert code == 0
+
+    captured = capsys.readouterr()
+    assert "warning: blocker detection not enabled: agent refused" in captured.err
+    assert "blocker  on" not in captured.out
+    run_dir = next(tmp_path.iterdir())
+    manifest = json.loads((run_dir / "session.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "complete"
+    assert manifest["total_samples"] > 0
+    assert manifest["blocker"] is False
+    assert manifest["blocker_threshold_ms"] is None
+    assert (run_dir / "blockers.jsonl").read_bytes() == b""
 
 
 def test_attach_async_flags_are_recorded(server, tmp_path) -> None:

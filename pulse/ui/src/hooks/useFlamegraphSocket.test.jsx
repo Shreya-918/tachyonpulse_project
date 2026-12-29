@@ -128,4 +128,77 @@ describe("useFlamegraphSocket", () => {
       filter: "block",
     });
   });
+
+  function alertMessage(id, session = "s_1") {
+    return {
+      type: "alert",
+      id,
+      session,
+      kind: "event_loop_block",
+      severity: "medium",
+      evidence: {
+        file: "app.py",
+        line: 18,
+        blocked_ms: 51.2,
+        coro: "block",
+        co_qualname: "block",
+        threshold_ms: 20,
+        thread_id: 1,
+        task: "Task-1",
+        await_chain: ["block"],
+        await_chain_qualnames: ["block"],
+        await_chain_files: ["app.py"],
+        ts: "2026-12-28T10:00:00Z",
+      },
+    };
+  }
+
+  it("collects alerts for the subscribed session, deduped and capped at 200", () => {
+    const { result } = renderHook(() =>
+      useFlamegraphSocket("ws://test/ws/stream", { sessionId: "s_1" }),
+    );
+    const socket = FakeWebSocket.instances[0];
+    act(() => socket.emitOpen());
+    act(() => socket.emitMessage(alertMessage("blk_1")));
+    act(() => socket.emitMessage(alertMessage("blk_1")));
+    act(() => socket.emitMessage(alertMessage("blk_other", "s_2")));
+    expect(result.current.alerts).toHaveLength(1);
+    expect(result.current.alerts[0].id).toBe("blk_1");
+
+    act(() =>
+      socket.emitMessage({
+        type: "frame",
+        seq: 1,
+        tree: { name: "root", value: 1, children: [] },
+        meta: {},
+      }),
+    );
+    expect(result.current.alerts).toHaveLength(1);
+    expect(result.current.frame.seq).toBe(1);
+
+    for (let index = 2; index <= 205; index += 1) {
+      act(() => socket.emitMessage(alertMessage(`blk_${index}`)));
+    }
+    expect(result.current.alerts).toHaveLength(200);
+    expect(result.current.alerts[0].id).toBe("blk_6");
+    expect(result.current.alerts[199].id).toBe("blk_205");
+  });
+
+  it("clears alerts when the subscribed session changes", () => {
+    const { result, rerender } = renderHook(
+      ({ sessionId }) => useFlamegraphSocket("ws://test/ws/stream", { sessionId }),
+      { initialProps: { sessionId: "s_1" } },
+    );
+    const first = FakeWebSocket.instances[0];
+    act(() => first.emitOpen());
+    act(() => first.emitMessage(alertMessage("blk_1", "s_1")));
+    expect(result.current.alerts).toHaveLength(1);
+
+    rerender({ sessionId: "s_2" });
+    expect(result.current.alerts).toEqual([]);
+    const second = FakeWebSocket.instances[1];
+    act(() => second.emitOpen());
+    act(() => second.emitMessage(alertMessage("blk_2", "s_2")));
+    expect(result.current.alerts.map((alert) => alert.id)).toEqual(["blk_2"]);
+  });
 });

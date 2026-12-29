@@ -45,7 +45,11 @@ def test_create_writes_c1_layout_and_c5_manifest(tmp_path) -> None:
     assert manifest["async_aware"] is True
     assert manifest["async_mode"] == "all"
     assert manifest["fallback"] is False
+    assert manifest["blocker"] is False
+    assert manifest["blocker_threshold_ms"] is None
     assert manifest["total_samples"] == 0
+    assert (session.root / "blockers.jsonl").is_file()
+    assert (session.root / "blockers.jsonl").read_bytes() == b""
 
     assert manifest["folded"].endswith(f"{session.id}/chunks/000001.folded")
     assert manifest["binary"].endswith(f"{session.id}/samples.bin")
@@ -87,6 +91,12 @@ def test_duplicate_session_is_refused(tmp_path) -> None:
         {"mode": "bogus"},
         {"async_aware": True, "async_mode": "bogus"},
         {"label": "C"},
+        {"blocker": True, "blocker_threshold_ms": None},
+        {"blocker": True, "blocker_threshold_ms": 0},
+        {"blocker": True, "blocker_threshold_ms": -5},
+        {"blocker": True, "blocker_threshold_ms": float("nan")},
+        {"blocker": True, "blocker_threshold_ms": True},
+        {"blocker": "yes"},
     ],
 )
 def test_invalid_inputs_raise_value_error(tmp_path, kwargs) -> None:
@@ -107,6 +117,29 @@ def test_load_round_trips_the_manifest(tmp_path) -> None:
     assert loaded.duration_s == session.duration_s
     assert loaded.captured_at == session.captured_at
     assert loaded.root == session.root
+    assert loaded.blocker is False
+    assert loaded.blocker_threshold_ms is None
+
+
+def test_blocker_opt_in_is_recorded_in_manifest(tmp_path) -> None:
+    session = make(tmp_path, blocker=True, blocker_threshold_ms=12.5)
+    manifest = json.loads((session.root / "session.json").read_text(encoding="utf-8"))
+    assert manifest["blocker"] is True
+    assert manifest["blocker_threshold_ms"] == 12.5
+    loaded = Session.load(session.root)
+    assert loaded.blocker is True
+    assert loaded.blocker_threshold_ms == 12.5
+
+    # A disabled session never records a stale threshold.
+    disabled = make(
+        tmp_path, blocker=False, blocker_threshold_ms=5.0,
+        now=datetime(2026, 12, 16, 9, 30, 16, tzinfo=UTC),
+    )
+    disabled_manifest = json.loads(
+        (disabled.root / "session.json").read_text(encoding="utf-8")
+    )
+    assert disabled_manifest["blocker"] is False
+    assert disabled_manifest["blocker_threshold_ms"] is None
 
 
 def test_finish_updates_status_and_samples(tmp_path) -> None:

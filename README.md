@@ -15,8 +15,12 @@ sessions, and streams a live flamegraph to a React dashboard.
 > token-checked loopback JSONL handshake, `sys.monitoring` tool reserve/cleanup);
 > T2.4 event-loop blocker detector complete (coroutine timing over `sys.monitoring`,
 > blocking-line watchdog, nested duplicate suppression, live `/block` alerts and `/fast`
-> no-false-positive check). See `docs/spike-report.md` and `docs/contracts.md` for the
-> evidence and frozen contracts.
+> no-false-positive check);
+> T2.5 blocker event pipeline complete (opt-in `--blocker`, controller-persisted C6
+> `blockers.jsonl`, server binary tailing, separate alert queue/history, C4 alerts,
+> dashboard toast/timeline and file+function flamegraph highlighting; live `/block`
+> -> WebSocket alert in 166-237 ms). See `docs/spike-report.md` and
+> `docs/contracts.md` for the evidence and frozen contracts.
 
 ---
 
@@ -30,6 +34,7 @@ sessions, and streams a live flamegraph to a React dashboard.
 | Event-loop pre-flight probe with automatic thread-mode fallback | `pulse/agent/probe.py` |
 | In-target monitoring agent injection (`sys.remote_exec`, loopback JSONL, cleanup) | `pulse/agent/inject.py`, `pulse/agent/monitor.py` |
 | Event-loop blocker detection via `sys.monitoring` (>20 ms) | `pulse/agent/monitor.py` (T2.4) |
+| Blocker C6 pipeline, C4 WebSocket alerts, dashboard toast/timeline + frame highlight | `pulse/agent/blockers.py`, `pulse/server/alerts.py`, `pulse/ui/` (T2.5) |
 | Folded stacks, trees, snapshots, diff engine | `pulse/engine/` |
 | Rust accelerator for fold/tree/diff | `rust/pulse_fold/` |
 | FastAPI + WebSocket backend, hung-process watcher | `pulse/server/` |
@@ -80,11 +85,12 @@ python scripts/smoke.py                  # opens runs/<session>/report.html
 make demo                                # same as above
 ```
 
-Live dashboard:
+Live dashboard with opt-in blocker alerts:
 
 ```powershell
 python -m pulse serve --port 8050        # terminal 1
 cd pulse/ui; npm install; npm run dev    # terminal 2 -> http://127.0.0.1:5173
+python -m pulse stream --port 8000 --blocker --blocker-threshold-ms 20  # terminal 3
 ```
 
 CI (`.github/workflows/ci.yml`) runs ruff, pytest, the smoke test, dashboard tests/build,

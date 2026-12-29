@@ -84,6 +84,8 @@ class SessionCreate(BaseModel):
     async_aware: bool = False
     async_mode: AsyncMode = "running"
     label: Label | None = None
+    blocker: bool = False
+    blocker_threshold_ms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _check_target_and_mode(self) -> Self:
@@ -91,6 +93,8 @@ class SessionCreate(BaseModel):
             raise ValueError("provide exactly one of 'pid' or 'port'")
         if self.async_aware and self.mode != "wall":
             raise ValueError("async_aware only supports mode='wall'")
+        if self.blocker_threshold_ms is not None and not self.blocker:
+            raise ValueError("blocker_threshold_ms requires blocker=true")
         return self
 
 
@@ -109,6 +113,8 @@ class SessionManifest(BaseModel):
     async_aware: bool
     async_mode: AsyncMode | None = None
     fallback: bool = False
+    blocker: bool = False
+    blocker_threshold_ms: float | None = None
     total_samples: int = 0
     folded: str
     binary: str
@@ -238,6 +244,10 @@ class SessionManager:
             command += ["--async-aware", "--async-mode", request.async_mode]
         if request.label is not None:
             command += ["--label", request.label]
+        if request.blocker:
+            command += ["--blocker"]
+            if request.blocker_threshold_ms is not None:
+                command += ["--blocker-threshold-ms", str(request.blocker_threshold_ms)]
         return command
 
     # ---- registry operations ---------------------------------------------
@@ -363,6 +373,56 @@ class SessionManager:
             return normalize_task_tree(build_tree(stacks))
         except FoldedParseError as exc:
             raise SessionStoreError(f"cannot build tree for {session_id}: {exc}") from exc
+
+    def read_blockers(
+        self,
+        session_id: str,
+        byte_offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Read complete newline-terminated C6 events from ``blockers.jsonl``.
+
+        Tailing is binary and offset-based: ``newline="\\n"`` on the writer plus binary
+        reads make byte offsets immune to Windows CRLF translation. A trailing partial
+        line is left unconsumed (the returned offset points just before it), malformed
+        complete lines are skipped, and a truncated/replaced file restarts at byte 0.
+        """
+        run_dir = self._run_dir(session_id)
+        path = run_dir / "blockers.jsonl"
+        if not path.is_file():
+            return [], 0
+        try:
+            with path.open("rb") as handle:
+                handle.seek(0, os.SEEK_END)
+                size = handle.tell()
+                start = (
+                    byte_offset
+                    if isinstance(byte_offset, int)
+                    and not isinstance(byte_offset, bool)
+                    and 0 <= byte_offset <= size
+                    else 0
+                )
+                handle.seek(start)
+                data = handle.read()
+        except OSError:
+            return [], 0
+
+        last_newline = data.rfind(b"\n")
+        if last_newline < 0:
+            return [], start
+        complete = data[: last_newline + 1]
+        new_offset = start + len(complete)
+        events: list[dict[str, Any]] = []
+        for raw in complete.split(b"\n")[:-1]:
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if isinstance(payload, dict):
+                events.append(payload)
+        return events, new_offset
 
     def stream_snapshot(self, session_id: str) -> StreamSnapshot:
         """Read one consistent-enough live snapshot for the WebSocket hub."""

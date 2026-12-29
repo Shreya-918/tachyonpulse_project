@@ -38,7 +38,7 @@ Record each result in `docs/spike-report.md`.
 | T2.2 | task tree rendering | `pulse/engine/tasks.py` + `pulse/ui/src/lib/taskTree.js`: `[task N]` bands under `tid:` threads, async-only view, await chain on click |
 | T2.3 | injection agent | `pulse/agent/inject.py` + `pulse/agent/monitor.py`: temp bootstrap via `sys.remote_exec`, token-checked loopback JSONL `hello`/`bye`, daemon control thread, `sys.monitoring` tool reserve + detach cleanup |
 | T2.4 | blocker detector | `pulse/agent/monitor.py`: `BlockerDetector` times only coroutine/async-generator segments (`PY_START`/`PY_RESUME`/`PY_THROW` -> `PY_YIELD`/`PY_RETURN`/`PY_UNWIND`), `DISABLE` for non-async code on start/resume/yield/return, watchdog captures blocking line via `sys._current_frames()`, innermost-only alert per nested block, `restart_events()` on install, threshold in bootstrap; events sent over T2.3 loopback JSONL |
-| T2.5 | blocker events (C6) | planned |
+| T2.5 | blocker events (C6) | `pulse/agent/blockers.py` (`BlockerPump` normalizes socket events and persists C6 with LF newlines, unique ids, dedupe, additive `co_qualname`/`await_chain_qualnames`/`await_chain_files`), `--blocker` opt-in pipeline, empty `blockers.jsonl` per session, server alert tailing + UI toast/timeline/highlight |
 | T2.6 | overhead audit | planned |
 
 ## Week 3
@@ -85,3 +85,36 @@ Hung-process dump command · hardening · viva notes
   chaos worker threads enabled produced zero events; a second attach with threshold
   10 ms detected `/block` again and detach left `get_tool(tool) is None`,
   `get_events(tool) == 0` and no `pulse-agent` thread.
+
+## T2.5 verification (2026-12-28/29)
+
+- Blocker injection is opt-in: `pulse attach`/`pulse stream` default to
+  `blocker=false`, `blocker_threshold_ms=null` and an empty `blockers.jsonl`;
+  `--blocker` enables the pipeline and `--blocker-threshold-ms` validates a positive
+  finite threshold. Injection failure logs a warning, clears the manifest flags and
+  still completes the capture.
+- The controller owns `blockers.jsonl`: `BlockerPump` drains the injected agent's
+  loopback JSONL socket on a daemon thread, normalizes events to C6 (stripping the
+  transport-only `type`), drops duplicates by `id`, skips malformed lines and opens
+  the log with `newline="\n"`. Detach stops the pump, then drains buffered in-flight
+  events before closing the log.
+- Events now carry `id`, `co_qualname`, and parallel `await_chain_qualnames` /
+  `await_chain_files` so the dashboard can match flamegraph frames by file + function
+  (ignoring the sampled line). The C4/C5/C6 additions are documented and fixtures are
+  updated; border severity is pinned at `<50` low, `50..<200` medium, `>=200` high.
+- Server: `SessionManager.read_blockers` tails the file in binary from a byte offset,
+  consuming only complete LF-terminated lines (malformed/truncated lines skipped/reset).
+  `StreamHub` polls blockers independently of the frame interval, keeps a separate
+  bounded alert queue and a 200-alert replay history per session, and prioritizes
+  alerts over frames in the sender. A slow client that loses frames still receives
+  every alert; clients dedupe by `id` and ignore alerts for another session.
+- Dashboard: alert toast + timeline (cap 200, dedupe by id, session filter), click
+  highlights matching `g.frame` nodes by file + function/qualname, and a
+  "blocker detection on" badge when the manifest opted in.
+- Live check: `pulse stream --port <chaos> --async-aware --async-mode running --blocker
+  --blocker-threshold-ms 20 -d 9` plus a real `pulse serve` WebSocket subscriber and
+  three `/block` requests produced three alerts at `app.py:block:18`
+  (50.4/50.7/50.6 ms, severity medium). Latency from the end of the blocking call to
+  alert arrival over WebSocket was 166/192/237 ms (all < 1 s). `blockers.jsonl` had LF
+  newlines only and no transport `type`; a late subscriber replayed all three alert
+  ids; detach/cleanup succeeded and the server stayed healthy.

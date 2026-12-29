@@ -42,7 +42,7 @@ runs/<session_id>/
     000002.json
     ...
   samples.bin           # full binary profile (required by the stdlib diff)
-  blockers.jsonl        # C6 events, one JSON object per line, appended live
+  blockers.jsonl        # C6 events, one JSON object per line, appended live (created empty)
   meta/
     threads.txt         # optional human-readable thread dump
 ```
@@ -122,14 +122,29 @@ Server → client:
 {"type": "frame", "seq": 41, "tree": {"name": "root", "value": 5000, "children": []},
  "meta": {"samples": 5000, "rate_hz": 1000, "errors": 7, "captured_at": "2026-12-11T10:15:02Z",
           "fallback": false}}
-{"type": "alert", "kind": "event_loop_block", "severity": "high",
- "evidence": {"file": "app.py", "line": 18, "blocked_ms": 51.2, "coro": "block"}}
+{"type": "alert", "id": "blk_8f2c1d9a4b7e4a10", "session": "s_20261211T101500_20968",
+ "kind": "event_loop_block", "severity": "medium",
+ "evidence": {"file": "app.py", "line": 18, "blocked_ms": 51.2, "coro": "block",
+              "co_qualname": "block", "threshold_ms": 20, "thread_id": 3636,
+              "task": "Task-30", "await_chain": ["main", "handle_request", "block"],
+              "await_chain_qualnames": ["main", "handle_request", "block"],
+              "await_chain_files": ["app.py", "app.py", "app.py"],
+              "ts": "2026-12-11T10:15:03Z"}}
 {"type": "dump", "snapshot": "hung-20261211T101900"}
 {"type": "error", "message": "target exited"}
 {"type": "heartbeat"}
 ```
 
-`severity`: `low` (20–50 ms) · `medium` (50–200 ms) · `high` (>200 ms).
+`severity`: `low` (`blocked_ms < 50`) → `medium` (`50 <= blocked_ms < 200`) →
+`high` (`blocked_ms >= 200`). Alerts are emitted from a separate alert queue, not the
+drop-oldest frame queue: a slow client never loses alerts because its frame queue is
+full. The hub keeps at most the latest 200 alerts per session (the alert history) and
+replays them on subscribe; clients also cap their alert list at 200.
+
+Every alert carries a unique `id` (the C6 event id) and the subscribed `session` id.
+Clients must deduplicate by `id` and ignore alerts whose `session` does not match the
+selected session. Clicking an alert highlights the flamegraph frames whose file and
+function match the await chain (`co_qualname`), never the sampled line number alone.
 
 `meta.fallback: true` tells the dashboard to show the "thread mode (no event loop found)"
 badge; it is true when the session manifest or any current chunk (C7) reports fallback.
@@ -150,6 +165,8 @@ badge; it is true when the session manifest or any current chunk (C7) reports fa
   "async_aware": true,
   "async_mode": "running",
   "fallback": false,
+  "blocker": true,
+  "blocker_threshold_ms": 20.0,
   "total_samples": 10000,
   "folded": "runs/s_20261211T101500_20968/chunks/000001.folded",
   "binary": "runs/s_20261211T101500_20968/samples.bin",
@@ -159,11 +176,16 @@ badge; it is true when the session manifest or any current chunk (C7) reports fa
 }
 ```
 
-`label` is `"A"`, `"B"`, or `null` — used by the differential view.
+`label` is `"A"`, `"B"`, or `null` – used by the differential view.
 
 `fallback: true` records that async-aware sampling was requested but the target had no
 running event loop, so the capture ran in thread sampling mode (`async_aware` is false,
 `async_mode` is `null`). The field is additive; consumers treat a missing value as false.
+
+`blocker` (boolean) and `blocker_threshold_ms` (number or `null`) are additive fields
+recording whether blocker detection was injected for the capture and the threshold in
+milliseconds. Consumers treat a missing `blocker` as false. The dashboard shows a
+"blocker detection on" badge when it is true.
 
 ---
 
@@ -172,16 +194,28 @@ running event loop, so the capture ran in thread sampling mode (`async_aware` is
 One compact JSON object per line:
 
 ```json
-{"coro":"block","await_chain":["main","handle_request","block"],"blocked_ms":50.6,
+{"id":"blk_8f2c1d9a4b7e4a10","coro":"block","co_qualname":"block",
+ "await_chain":["main","handle_request","block"],
+ "await_chain_qualnames":["main","handle_request","block"],
+ "await_chain_files":["app.py","app.py","app.py"],"blocked_ms":50.6,
  "threshold_ms":20,"file":"app.py","line":18,"ts":"2026-12-11T10:15:03Z",
  "thread_id":3636,"task":"Task-30"}
 ```
 
-Rules: appended in time order, flushed immediately, never rewritten. A consumer may
-read the file from the start each time; it is small (rate-limited to one event per
-coroutine per threshold breach). Events in flight on the agent socket carry the optional
-additive field `"type":"blocker"`; the fields above are unchanged and unknown fields are
-ignored per the Versioning rule.
+Rules: appended in time order, flushed immediately, never rewritten. Lines are compact
+UTF-8 JSON terminated by a single `\n` (`newline="\n"` on Windows too), so byte offsets
+are stable for binary tailing. A consumer may read the file from the start each time;
+it is small (rate-limited to one event per coroutine per threshold breach). Events in
+flight on the agent socket carry the optional additive field `"type":"blocker"`; the
+fields above are unchanged and unknown fields are ignored per the Versioning rule.
+
+Additive fields (T2.5): `id` is a unique non-empty event id used for deduplication
+between the pump, the server and the dashboard; `co_qualname` is the blocking
+coroutine's `code.co_qualname` (so class methods such as `Worker.burn` match folded
+frames); `await_chain_qualnames` and `await_chain_files` are parallel to `await_chain`
+(which keeps the short `co_name` strings) and let consumers match flamegraph frames by
+file + function along the await chain instead of the sampled line number. `await_chain_files`
+entries are basenames; the last entry matches the sampled `file`.
 
 ---
 

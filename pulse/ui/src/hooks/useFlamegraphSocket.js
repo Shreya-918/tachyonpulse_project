@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { appendAlert } from "../lib/alerts.js";
+
 const INITIAL_RETRY_MS = 1000;
 const MAX_RETRY_MS = 10_000;
 
@@ -9,6 +11,7 @@ function initialState(sessionId) {
     frame: null,
     error: null,
     heartbeatAt: null,
+    alerts: [],
   };
 }
 
@@ -105,6 +108,14 @@ export function useFlamegraphSocket(
               meta: message.meta ?? {},
             },
           }));
+        } else if (message.type === "alert") {
+          setState((previous) => {
+            const alerts = appendAlert(previous.alerts, message, sessionId);
+            if (alerts === previous.alerts) {
+              return previous;
+            }
+            return { ...previous, alerts };
+          });
         } else if (message.type === "error") {
           setState((previous) => ({
             ...previous,

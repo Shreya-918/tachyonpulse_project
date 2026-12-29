@@ -9,6 +9,7 @@ Layer: ``pulse.agent`` (C0). Writes files, reads nothing but its own manifest.
 from __future__ import annotations
 
 import json
+import math
 import os
 import platform
 import re
@@ -77,6 +78,8 @@ class Session:
     status: str = "created"
     total_samples: int = 0
     fallback: bool = False
+    blocker: bool = False
+    blocker_threshold_ms: float | None = None
 
     # ---- paths (C1) -------------------------------------------------------
     @property
@@ -115,6 +118,8 @@ class Session:
         label: str | None = None,
         out_root: str | Path | None = None,
         now: datetime | None = None,
+        blocker: bool = False,
+        blocker_threshold_ms: float | None = None,
     ) -> Session:
         """Create ``<out_root>/s_<utc>_<pid>/`` and write the C5 manifest."""
         if pid <= 0:
@@ -127,6 +132,21 @@ class Session:
             raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
         if label not in LABELS:
             raise ValueError("label must be None, 'A' or 'B'")
+        if not isinstance(blocker, bool):
+            # Keep the manifest API consistent: every bad argument raises ValueError.
+            raise ValueError("blocker must be a boolean")  # noqa: TRY004
+        if blocker:
+            if isinstance(blocker_threshold_ms, bool) or not isinstance(
+                blocker_threshold_ms, (int, float)
+            ):
+                raise ValueError("blocker_threshold_ms must be a positive number")
+            threshold = float(blocker_threshold_ms)
+            if not math.isfinite(threshold) or threshold <= 0:
+                raise ValueError("blocker_threshold_ms must be a positive finite number")
+            blocker_threshold_ms = threshold
+        else:
+            # Blocker detection is opt-in; without it there is no threshold to record.
+            blocker_threshold_ms = None
         if async_aware:
             if async_mode not in ASYNC_MODES:
                 raise ValueError(f"async_mode must be one of {ASYNC_MODES}")
@@ -158,7 +178,18 @@ class Session:
             label=label,
             captured_at=moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
             root=root,
+            blocker=blocker,
+            blocker_threshold_ms=blocker_threshold_ms,
         )
+        # C1: blockers.jsonl always exists (empty until an event is appended), so the
+        # server can tail it safely from offset 0 for every session.
+        try:
+            with session.blockers_path.open("w", encoding="utf-8", newline="\n"):
+                pass
+        except OSError as exc:
+            raise SessionError(
+                f"cannot create {session.blockers_path}: {exc}"
+            ) from exc
         session.save()
         return session
 
@@ -175,6 +206,8 @@ class Session:
             "async_aware": self.async_aware,
             "async_mode": self.async_mode,
             "fallback": self.fallback,
+            "blocker": self.blocker,
+            "blocker_threshold_ms": self.blocker_threshold_ms,
             "total_samples": self.total_samples,
             "folded": _display_path(self.folded_path(1)),
             "binary": _display_path(self.binary_path),
@@ -220,6 +253,8 @@ class Session:
             status=data.get("status", "created"),
             total_samples=data.get("total_samples", 0),
             fallback=bool(data.get("fallback", False)),
+            blocker=bool(data.get("blocker", False)),
+            blocker_threshold_ms=data.get("blocker_threshold_ms"),
         )
 
     def finish(

@@ -25,6 +25,7 @@ import inspect
 import json
 import math
 import os
+import secrets
 import socket
 import sys
 import threading
@@ -102,8 +103,12 @@ def pick_tool_id() -> int | None:
 class _Segment:
     code: object
     coro: str
+    qualname: str
+    basename: str
     started_ns: int
     chain: tuple[str, ...]
+    chain_qualnames: tuple[str, ...]
+    chain_files: tuple[str, ...]
     task: str | None
     file: str | None = None
     line: int | None = None
@@ -214,15 +219,23 @@ class BlockerDetector:
         tid = threading.get_ident()
         task = _current_task_name()
         coro = str(getattr(code, "co_name", "?"))
+        qualname = str(getattr(code, "co_qualname", coro))
+        basename = os.path.basename(str(getattr(code, "co_filename", "<unknown>")))
         with self._lock:
             stack = self._stacks.setdefault(tid, [])
             chain = tuple(seg.coro for seg in stack) + (coro,)
+            chain_qualnames = tuple(seg.qualname for seg in stack) + (qualname,)
+            chain_files = tuple(seg.basename for seg in stack) + (basename,)
             stack.append(
                 _Segment(
                     code=code,
                     coro=coro,
+                    qualname=qualname,
+                    basename=basename,
                     started_ns=now_ns,
                     chain=chain,
+                    chain_qualnames=chain_qualnames,
+                    chain_files=chain_files,
                     task=task,
                 )
             )
@@ -269,8 +282,16 @@ class BlockerDetector:
             self._events.append(
                 {
                     "type": "blocker",
+                    "id": f"blk_{secrets.token_hex(8)}",
                     "coro": segment.coro,
+                    "co_qualname": segment.qualname,
                     "await_chain": list(segment.chain) or [segment.coro],
+                    "await_chain_qualnames": (
+                        list(segment.chain_qualnames) or [segment.qualname]
+                    ),
+                    "await_chain_files": (
+                        list(segment.chain_files) or [segment.basename]
+                    ),
                     "blocked_ms": round(elapsed_ms, 3),
                     "threshold_ms": threshold,
                     "file": file,

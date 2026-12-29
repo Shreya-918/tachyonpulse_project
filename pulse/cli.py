@@ -11,10 +11,39 @@ behaviour in T2.x/T3.x.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import math
 import sys
 from typing import Any
 
 from pulse import __version__
+
+DEFAULT_BLOCKER_THRESHOLD_MS = 20.0
+
+
+def _positive_ms(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"must be a number, got {text!r}") from exc
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"must be > 0, got {text!r}")
+    return value
+
+
+def _add_blocker_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--blocker",
+        action="store_true",
+        help="opt in to event-loop blocker detection (injects the monitoring agent)",
+    )
+    parser.add_argument(
+        "--blocker-threshold-ms",
+        type=_positive_ms,
+        default=DEFAULT_BLOCKER_THRESHOLD_MS,
+        metavar="MS",
+        help=f"blocked time that triggers an alert with --blocker (default {DEFAULT_BLOCKER_THRESHOLD_MS:g})",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -49,6 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="which tasks to include with --async-aware",
     )
     attach.add_argument("--label", choices=("A", "B"), default=None, help="diff label A/B")
+    _add_blocker_arguments(attach)
     attach.add_argument(
         "--out", default=None, help="parent directory for the run (default: runs)"
     )
@@ -84,6 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="which tasks to include with --async-aware",
     )
     stream.add_argument("--label", choices=("A", "B"), default=None, help="diff label A/B")
+    _add_blocker_arguments(stream)
     stream.add_argument("--out", default="runs", help="parent directory for the run")
 
     dump = sub.add_parser("dump", help="one-shot dump of a running PID's stacks")
@@ -100,6 +131,79 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8050)
 
     return parser
+
+
+class _BlockerRuntime:
+    """Owns the injected agent, pump thread and append-only C6 log for one capture."""
+
+    def __init__(self, agent: Any, pump: Any, log: Any) -> None:
+        self.agent = agent
+        self.pump = pump
+        self.log = log
+
+
+def _start_blocker_pipeline(
+    session: Any,
+    target_pid: int,
+    args: argparse.Namespace,
+) -> _BlockerRuntime | None:
+    """Inject the opt-in monitoring agent and start pumping C6 events to disk."""
+    if not getattr(args, "blocker", False):
+        return None
+    from pulse.agent.blockers import BlockerLog, BlockerPump
+    from pulse.agent.inject import inject_agent
+
+    prog = f"pulse {getattr(args, 'command', 'attach')}"
+    threshold_ms = float(args.blocker_threshold_ms)
+    try:
+        agent = inject_agent(target_pid, block_threshold_ms=threshold_ms)
+    except Exception as exc:  # noqa: BLE001 - optional add-on must never fail capture
+        # Blocker detection is an opt-in add-on; a failed injection must not fail capture.
+        session.blocker = False
+        session.blocker_threshold_ms = None
+        # Keep the original capture running even if this bookkeeping save fails.
+        with contextlib.suppress(Exception):
+            session.save()
+        print(
+            f"{prog}: warning: blocker detection not enabled: {exc}",
+            file=sys.stderr,
+        )
+        return None
+
+    log = BlockerLog(session.blockers_path)
+    pump = BlockerPump(agent, log)
+    pump.start()
+    print(f"blocker  on ({threshold_ms:g} ms threshold)")
+    return _BlockerRuntime(agent, pump, log)
+
+
+def _stop_blocker_pipeline(
+    runtime: _BlockerRuntime | None,
+    prog: str,
+) -> None:
+    """Stop pumping, detach the agent, drain late events and close the log."""
+    if runtime is None:
+        return
+    detach_error: Exception | None = None
+    pump_error = None
+    try:
+        runtime.pump.stop()
+    except Exception as exc:  # noqa: BLE001 - cleanup must not mask capture result
+        pump_error = exc
+    try:
+        runtime.agent.detach()
+    except Exception as exc:  # noqa: BLE001 - report detach failure as a warning
+        detach_error = exc
+    try:
+        runtime.pump.drain()
+    except Exception as exc:  # noqa: BLE001 - cleanup must not mask capture result
+        pump_error = pump_error or exc
+    finally:
+        runtime.log.close()
+    if detach_error is not None:
+        print(f"{prog}: warning: blocker agent detach: {detach_error}", file=sys.stderr)
+    elif pump_error is not None:
+        print(f"{prog}: warning: blocker pipeline: {pump_error}", file=sys.stderr)
 
 
 def _finish_session(
@@ -143,6 +247,8 @@ def _attach(args: argparse.Namespace) -> int:
             async_mode=args.async_mode,
             label=args.label,
             out_root=args.out,
+            blocker=bool(args.blocker),
+            blocker_threshold_ms=args.blocker_threshold_ms if args.blocker else None,
         )
     except (SessionError, ValueError) as exc:
         print(f"pulse attach: {exc}", file=sys.stderr)
@@ -152,38 +258,42 @@ def _attach(args: argparse.Namespace) -> int:
     print(f"session  {session.id}")
     print(f"manifest {session.manifest_path}")
 
+    blocker_runtime = _start_blocker_pipeline(session, target.pid, args)
     sampler = None
     try:
-        sampler = Sampler(
-            target.pid,
-            folded_path=session.folded_path(1),
-            binary_path=session.binary_path,
-            rate_hz=session.rate_hz,
-            mode=session.mode,
-            all_threads=not session.async_aware,
-            async_aware=session.async_aware,
-            async_mode=session.async_mode or "running",
-            duration_s=session.duration_s,
-        )
-        result = sampler.run()
-    except (SamplerError, ValueError) as exc:
-        _finish_session(session, 0, status="failed", sampler=sampler)
-        print(f"pulse attach: {exc}", file=sys.stderr)
-        return 1
+        try:
+            sampler = Sampler(
+                target.pid,
+                folded_path=session.folded_path(1),
+                binary_path=session.binary_path,
+                rate_hz=session.rate_hz,
+                mode=session.mode,
+                all_threads=not session.async_aware,
+                async_aware=session.async_aware,
+                async_mode=session.async_mode or "running",
+                duration_s=session.duration_s,
+            )
+            result = sampler.run()
+        except (SamplerError, ValueError) as exc:
+            _finish_session(session, 0, status="failed", sampler=sampler)
+            print(f"pulse attach: {exc}", file=sys.stderr)
+            return 1
 
-    if result.samples == 0:
-        _finish_session(session, 0, status="empty", sampler=sampler)
-        print(
-            "pulse attach: no samples captured "
-            f"({result.errors} errors, {result.error_rate_pct:.2f}%); "
-            "the target may have exited or returned no stacks.",
-            file=sys.stderr,
-        )
-        return 1
+        if result.samples == 0:
+            _finish_session(session, 0, status="empty", sampler=sampler)
+            print(
+                "pulse attach: no samples captured "
+                f"({result.errors} errors, {result.error_rate_pct:.2f}%); "
+                "the target may have exited or returned no stacks.",
+                file=sys.stderr,
+            )
+            return 1
 
-    _finish_session(session, result.samples, sampler=sampler)
-    print(result.summary())
-    return 0
+        _finish_session(session, result.samples, sampler=sampler)
+        print(result.summary())
+        return 0
+    finally:
+        _stop_blocker_pipeline(blocker_runtime, "pulse attach")
 
 
 def _stream(args: argparse.Namespace) -> int:
@@ -207,6 +317,8 @@ def _stream(args: argparse.Namespace) -> int:
             async_mode=args.async_mode,
             label=args.label,
             out_root=args.out,
+            blocker=bool(args.blocker),
+            blocker_threshold_ms=args.blocker_threshold_ms if args.blocker else None,
         )
     except (SessionError, ValueError) as exc:
         print(f"pulse stream: {exc}", file=sys.stderr)
@@ -217,38 +329,42 @@ def _stream(args: argparse.Namespace) -> int:
     print(f"manifest {session.manifest_path}")
     print(f"chunks   {session.chunk_dir} every {args.interval:g}s")
 
+    blocker_runtime = _start_blocker_pipeline(session, target.pid, args)
     sampler = None
     try:
-        sampler = Sampler(
-            target.pid,
-            folded_path=session.folded_path(1),
-            binary_path=session.binary_path,
-            rate_hz=session.rate_hz,
-            mode=session.mode,
-            all_threads=not session.async_aware,
-            async_aware=session.async_aware,
-            async_mode=session.async_mode or "running",
-            duration_s=args.duration,
-            chunk_interval_s=args.interval,
-        )
-        result = sampler.run()
-    except (SamplerError, ValueError) as exc:
-        _finish_session(session, 0, status="failed", sampler=sampler)
-        print(f"pulse stream: {exc}", file=sys.stderr)
-        return 1
+        try:
+            sampler = Sampler(
+                target.pid,
+                folded_path=session.folded_path(1),
+                binary_path=session.binary_path,
+                rate_hz=session.rate_hz,
+                mode=session.mode,
+                all_threads=not session.async_aware,
+                async_aware=session.async_aware,
+                async_mode=session.async_mode or "running",
+                duration_s=args.duration,
+                chunk_interval_s=args.interval,
+            )
+            result = sampler.run()
+        except (SamplerError, ValueError) as exc:
+            _finish_session(session, 0, status="failed", sampler=sampler)
+            print(f"pulse stream: {exc}", file=sys.stderr)
+            return 1
 
-    if result.samples == 0:
-        _finish_session(session, 0, status="empty", sampler=sampler)
-        print(
-            "pulse stream: no samples captured "
-            f"({result.errors} errors, {result.error_rate_pct:.2f}%).",
-            file=sys.stderr,
-        )
-        return 1
+        if result.samples == 0:
+            _finish_session(session, 0, status="empty", sampler=sampler)
+            print(
+                "pulse stream: no samples captured "
+                f"({result.errors} errors, {result.error_rate_pct:.2f}%).",
+                file=sys.stderr,
+            )
+            return 1
 
-    _finish_session(session, result.samples, sampler=sampler)
-    print(result.summary())
-    return 0
+        _finish_session(session, result.samples, sampler=sampler)
+        print(result.summary())
+        return 0
+    finally:
+        _stop_blocker_pipeline(blocker_runtime, "pulse stream")
 
 
 def main(argv: list[str] | None = None) -> int:

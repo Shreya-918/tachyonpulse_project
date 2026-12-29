@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { fetchSessions, streamUrl } from "./api/client.js";
+import AlertTimeline from "./components/AlertTimeline.jsx";
+import AlertToast from "./components/AlertToast.jsx";
 import FlameGraph from "./components/FlameGraph.jsx";
 import SessionPicker from "./components/SessionPicker.jsx";
 import StatsBar from "./components/StatsBar.jsx";
@@ -71,6 +73,8 @@ export default function App() {
   const [selectedId, setSelectedId] = useState(null);
   const [selectedNode, setSelectedNode] = useState(null);
   const [asyncOnly, setAsyncOnly] = useState(false);
+  const [selectedAlertId, setSelectedAlertId] = useState(null);
+  const [dismissedAlertId, setDismissedAlertId] = useState(null);
 
   const loadSessions = useCallback(async (signal) => {
     setSessionsLoading(true);
@@ -105,6 +109,8 @@ export default function App() {
   useEffect(() => {
     setSelectedNode(null);
     setAsyncOnly(false);
+    setSelectedAlertId(null);
+    setDismissedAlertId(null);
   }, [selectedId]);
 
   const manifest = useMemo(
@@ -128,6 +134,27 @@ export default function App() {
   const handleAsyncOnlyChange = useCallback((event) => {
     setAsyncOnly(event.target.checked);
     setSelectedNode(null);
+  }, []);
+
+  const alerts = stream.alerts ?? [];
+  const selectedAlert = useMemo(
+    () => alerts.find((alert) => alert.id === selectedAlertId) ?? null,
+    [alerts, selectedAlertId],
+  );
+  const latestAlert = alerts.length > 0 ? alerts[alerts.length - 1] : null;
+  const toastAlert =
+    latestAlert && latestAlert.id !== dismissedAlertId ? latestAlert : null;
+
+  const handleSelectAlert = useCallback((alert) => {
+    if (alert?.id) {
+      setSelectedAlertId(alert.id);
+    }
+  }, []);
+
+  const handleDismissAlert = useCallback((alert) => {
+    if (alert?.id) {
+      setDismissedAlertId(alert.id);
+    }
   }, []);
 
   const streamTree = stream.frame?.tree ?? null;
@@ -179,6 +206,12 @@ export default function App() {
           />
         )}
 
+        <AlertToast
+          alert={toastAlert}
+          onSelect={handleSelectAlert}
+          onDismiss={handleDismissAlert}
+        />
+
         <section className="panel graph-panel" aria-label="Profile">
           {sessionsLoading && sessions.length === 0 ? (
             <Message title="Loading sessions..." />
@@ -216,11 +249,23 @@ export default function App() {
                     : "No asyncio task bands in this capture"}
                 </span>
               </div>
-              <FlameGraph tree={displayTree} onSelect={handleSelectNode} />
+              <FlameGraph
+                tree={displayTree}
+                onSelect={handleSelectNode}
+                highlightAlert={selectedAlert}
+              />
               {selectedNode && <SelectionDetails selection={selectedNode} />}
             </>
           )}
         </section>
+
+        {selectedId && (
+          <AlertTimeline
+            alerts={alerts}
+            selectedAlertId={selectedAlertId}
+            onSelect={handleSelectAlert}
+          />
+        )}
       </main>
     </div>
   );

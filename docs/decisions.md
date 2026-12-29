@@ -123,3 +123,31 @@ tests cover 50 ms block with blocking line, nested coroutines (one alert), `awai
 asyncio.sleep`, repeated blocks, cancellation via `PY_THROW`, quick cancellation state
 cleanup, threshold filtering, `DISABLE` return contract, validation, re-attach with
 `restart_events`, and attach/detach twice.
+
+**ADR-012 - Persist C6 in the controller; fan alerts out on a separate queue.**
+Decision: the injected monitor sends blocker events over the T2.3 loopback JSONL
+socket; the controller's `BlockerPump` thread normalizes them to C6 (stripping the
+transport-only `type`), dedupes by unique `id`, and appends to `runs/<id>/blockers.jsonl`
+with `newline="\n"` so Windows never writes CRLF and byte offsets remain stable.
+`SessionManager.read_blockers` tails that file in binary from a byte offset and returns
+only complete LF-terminated lines; `StreamHub` polls it on its own ~0.25 s schedule
+independently of the frame interval. Each subscription has a separate bounded alert
+queue and the hub keeps the latest 200 alerts per session for replay; the sender emits
+alerts before frames and `offer_latest` can only evict frames. The C6 event adds
+`id`, `co_qualname`, and parallel `await_chain_qualnames`/`await_chain_files` (C5
+adds `blocker`/`blocker_threshold_ms`), all additive per the contract versioning rule.
+`--blocker` is opt-in so normal captures pay no injection cost; the dashboard shows
+when it is on, dedupes/filters clientside, and highlights frames by file + function
+(ignoring line) along the await chain.
+Why: frames are disposable snapshots, whereas alerts are discrete events that must
+survive slow-client backpressure; keeping the file as the server-facing record
+preserves C0 (server never imports agent) and crash/restart replay, while the socket
+in the controller keeps the injected payload tiny. Matching on `co_qualname` fixes
+class methods and the line mismatch between the watchdog sample and the monitor.
+Verified live (2026-12-28): three `/block` requests produced three alerts over a real
+WebSocket in 166/192/237 ms from the end of the blocking call to alert arrival (<1 s
+acceptance), each at `app.py:18` `block` (50.4-50.7 ms, medium); LF-only file, unique
+ids, late-subscriber replay of all three, clean detach. Unit/UI tests pin severity
+boundaries (49.9/50/199.9/200 ms), 200-alert cap, dedupe by id, session filtering,
+partial/malformed lines, slow-client alert survival while the frame queue overflows,
+and file+function flamegraph matching (including `Worker.burn`).

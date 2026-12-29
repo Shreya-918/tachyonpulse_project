@@ -41,8 +41,12 @@ C5_FIELDS = {
     "python_version",
 }
 C6_FIELDS = {
+    "id",
     "coro",
+    "co_qualname",
     "await_chain",
+    "await_chain_qualnames",
+    "await_chain_files",
     "blocked_ms",
     "threshold_ms",
     "file",
@@ -71,6 +75,12 @@ def test_c5_session_manifest() -> None:
     assert isinstance(manifest["fallback"], bool)
     assert manifest["rate_hz"] > 0
     assert manifest["duration_s"] > 0
+    # Additive T2.5 fields: blocker opt-in state and threshold.
+    assert isinstance(manifest["blocker"], bool)
+    assert manifest["blocker_threshold_ms"] is None or (
+        isinstance(manifest["blocker_threshold_ms"], (int, float))
+        and manifest["blocker_threshold_ms"] > 0
+    )
 
     run_dir = f"runs/{manifest['id']}"
     assert manifest["folded"].startswith(f"{run_dir}/chunks/")
@@ -93,11 +103,19 @@ def test_c6_blocker_events() -> None:
     lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert lines, "blockers.jsonl must have at least one event"
 
+    ids = set()
     for line in lines:
         event = json.loads(line)
         assert C6_FIELDS <= set(event)
+        assert isinstance(event["id"], str) and event["id"]
+        assert event["id"] not in ids
+        ids.add(event["id"])
         assert isinstance(event["await_chain"], list) and event["await_chain"]
         assert event["await_chain"][-1] == event["coro"]
+        assert event["await_chain_qualnames"][-1] == event["co_qualname"]
+        assert len(event["await_chain_qualnames"]) == len(event["await_chain"])
+        assert len(event["await_chain_files"]) == len(event["await_chain"])
+        assert event["await_chain_files"][-1] == event["file"]
         assert event["blocked_ms"] >= event["threshold_ms"] > 0
         assert isinstance(event["line"], int) and event["line"] > 0
 

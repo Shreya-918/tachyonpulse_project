@@ -33,3 +33,30 @@ handoff message, commit pushed to `main`, no files outside the layer boundaries 
 folded stacks · self vs total time · tree aggregation · noise floor in a diff ·
 why binary baselines are required · WebSocket backpressure · why we aggregate on the
 server every 2 s instead of streaming raw samples.
+
+## T2.5 verification (2026-12-28/29)
+
+- Server tails `runs/<id>/blockers.jsonl` through `SessionManager.read_blockers` in
+  binary mode from a byte offset, consuming complete newline-terminated lines only
+  (`\n`, so Windows CRLF translation cannot shift offsets). Malformed or truncated
+  lines are skipped and an invalid offset resets the tail.
+- `StreamHub` polls blockers independently of the frame interval (default 0.25 s) and
+  maps valid C6 events to C4 `alert` messages (unique `id`, subscribed `session`,
+  severity, evidence including `co_qualname` and parallel await-chain arrays). Alerts
+  use a dedicated queue and history, separate from the drop-oldest frame queue; the
+  sender emits alerts first, late subscribers replay the latest 200 alerts per
+  session, and shutdown clears all state.
+- Dashboard (`pulse/ui`): `lib/alerts.js` validates/filters by session, dedupes by
+  `id`, caps at 200, computes severity and matches frames by file + function/qualname
+  (ignoring line). `AlertToast` + `AlertTimeline` surface live alerts and history;
+  clicking a timeline entry highlights matching `g.frame` nodes. `StatsBar` shows
+  "blocker detection on" when the manifest has `blocker: true`.
+- Tests: Python suites cover separate alert queue under slow-client frame overflow,
+  alert delivery with a 60 s frame interval, dedupe/replay/cap/session filter, partial
+  and malformed file lines, CRLF-safe byte offsets, severity boundaries, and a real
+  chaos `/block` -> `pulse stream --blocker` -> WebSocket alert under 1 s. UI tests
+  cover helpers, hook alert state, badge, toast/timeline and frame highlighting;
+  `npm run build` passes.
+- Live check (2026-12-28): three `/block` alerts arrived 166/192/237 ms after the end
+  of the blocking call with `app.py:18`, `co_qualname: block`, medium severity; a late
+  subscriber replayed all three ids.

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { select } from "d3";
 import flamegraph, { tooltip as flamegraphTooltip } from "d3-flame-graph";
 
+import { alertMatchesFrame } from "../lib/alerts.js";
+
 function useElementWidth(ref) {
   const [width, setWidth] = useState(960);
 
@@ -42,15 +44,36 @@ function selectedFromItem(item) {
   return { name: data.name, value: data.value, path };
 }
 
-export default function FlameGraph({ tree, onSelect }) {
+function applyAlertHighlight(container, alert) {
+  if (!container) {
+    return;
+  }
+  for (const frame of container.querySelectorAll("g.frame")) {
+    const name = frame.getAttribute("name") || frame.__data__?.data?.name || "";
+    const matched = Boolean(alert) && alertMatchesFrame(name, alert);
+    frame.classList.toggle("frame-alert", matched);
+    if (matched) {
+      frame.setAttribute("data-alert-match", "true");
+    } else {
+      frame.removeAttribute("data-alert-match");
+    }
+  }
+}
+
+export default function FlameGraph({ tree, onSelect, highlightAlert = null }) {
   const containerRef = useRef(null);
   const chartRef = useRef(null);
   const onSelectRef = useRef(onSelect);
+  const highlightRef = useRef(highlightAlert);
   const width = useElementWidth(containerRef);
 
   useEffect(() => {
     onSelectRef.current = onSelect;
   }, [onSelect]);
+
+  useEffect(() => {
+    highlightRef.current = highlightAlert;
+  }, [highlightAlert]);
 
   // Build one chart instance per container width. Rebuilding on every frame would
   // restart d3-flame-graph's enter animation every two seconds and make the graph flicker.
@@ -89,7 +112,12 @@ export default function FlameGraph({ tree, onSelect }) {
       return;
     }
     select(node).datum(tree).call(chart);
+    applyAlertHighlight(node, highlightRef.current);
   }, [tree, width]);
+
+  useEffect(() => {
+    applyAlertHighlight(containerRef.current, highlightAlert);
+  }, [highlightAlert, tree, width]);
 
   return (
     <div

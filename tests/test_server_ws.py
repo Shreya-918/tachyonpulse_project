@@ -48,6 +48,8 @@ def write_session(
         "async_aware": False,
         "async_mode": None,
         "fallback": fallback,
+        "blocker": False,
+        "blocker_threshold_ms": None,
         "total_samples": total_samples,
         "folded": f"runs/{session_id}/chunks/000001.folded",
         "binary": f"runs/{session_id}/samples.bin",

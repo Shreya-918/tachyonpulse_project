@@ -31,8 +31,12 @@ from pulse.agent.monitor import BlockerDetector, MonitorAgent
 MON = sys.monitoring
 BLOCK_SECONDS = 0.05
 C6_FIELDS = {
+    "id",
     "coro",
+    "co_qualname",
     "await_chain",
+    "await_chain_qualnames",
+    "await_chain_files",
     "blocked_ms",
     "threshold_ms",
     "file",
@@ -79,6 +83,15 @@ async def repeated_blocks() -> None:
         await block_direct()
 
 
+class Worker:
+    async def burn(self) -> None:
+        time.sleep(BLOCK_SECONDS)  # noqa: ASYNC251 - deliberate event-loop block
+
+
+async def class_method_block() -> None:
+    await Worker().burn()
+
+
 def line_of(func: object, needle: str) -> int:
     source, start = inspect.getsourcelines(func)
     offset = next(index for index, line in enumerate(source) if needle in line)
@@ -108,8 +121,14 @@ def one_event(agent: MonitorAgent) -> dict:
 def assert_c6_event(event: dict, *, threshold_ms: int, coro: str, line: int) -> None:
     assert C6_FIELDS <= set(event)
     assert event["type"] == "blocker"
+    assert isinstance(event["id"], str) and event["id"].startswith("blk_")
     assert event["coro"] == coro
+    assert event["co_qualname"] == coro
     assert event["await_chain"][-1] == coro
+    assert event["await_chain_qualnames"][-1] == event["co_qualname"]
+    assert len(event["await_chain_qualnames"]) == len(event["await_chain"])
+    assert len(event["await_chain_files"]) == len(event["await_chain"])
+    assert event["await_chain_files"][-1] == os.path.basename(__file__)
     assert event["threshold_ms"] == threshold_ms
     assert event["file"] == os.path.basename(__file__)
     assert event["line"] == line
@@ -163,10 +182,26 @@ def test_repeated_blocks_emit_one_event_each_without_duplicates() -> None:
         asyncio.run(repeated_blocks())
         events = agent.detector.drain_events()
     assert len(events) == 3, events
+    assert len({event["id"] for event in events}) == 3
     for event in events:
         assert event["coro"] == "block_direct"
         assert event["file"] == os.path.basename(__file__)
         assert 40.0 <= event["blocked_ms"] <= 250.0
+
+
+def test_class_method_event_carries_co_qualname_for_highlighting() -> None:
+    with running_agent(20.0) as agent:
+        asyncio.run(class_method_block())
+        event = one_event(agent)
+    assert event["coro"] == "burn"
+    assert event["co_qualname"] == "Worker.burn"
+    assert event["await_chain"] == ["class_method_block", "burn"]
+    assert event["await_chain_qualnames"] == ["class_method_block", "Worker.burn"]
+    assert event["await_chain_files"] == [
+        os.path.basename(__file__),
+        os.path.basename(__file__),
+    ]
+    assert event["line"] == line_of(Worker.burn, "time.sleep(BLOCK_SECONDS)")
 
 
 def test_cancellation_uses_py_throw_and_captures_blocking_finally() -> None:
