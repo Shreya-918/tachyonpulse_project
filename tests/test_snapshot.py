@@ -207,6 +207,7 @@ def test_snapshot_manifest_validation_accepts_additive_fields() -> None:
         (lambda m: m.update(blocker=False, blocker_threshold_ms=20), "threshold"),
         (lambda m: m.update(total_samples=-1), "total_samples"),
         (lambda m: m.update(folded=""), "folded"),
+        (lambda m: m.update(folded_total=-1), "folded_total"),
     ],
 )
 def test_validate_c5_manifest_rejects_invalid_fields(mutate, match) -> None:
@@ -218,13 +219,36 @@ def test_validate_c5_manifest_rejects_invalid_fields(mutate, match) -> None:
         validate_c5_manifest(manifest)
 
 
-def test_save_snapshot_rejects_mismatched_total_and_missing_binary(tmp_path) -> None:
+def test_save_snapshot_preserves_interval_total_for_multistack_capture(tmp_path) -> None:
     root = tmp_path / "runs"
-    bad_total = write_session(
-        root, "s_20261230T100000_4001", folded_text="tid:1;app.py:hot:1 5\n", total_samples=9
+    # Three active thread/task stacks were recorded for each of two sampling intervals.
+    run_dir = write_session(
+        root,
+        "s_20261230T100000_4001",
+        folded_text=(
+            "tid:1;app.py:hot:1 2\n"
+            "tid:2;app.py:hot:1 2\n"
+            "tid:3;app.py:hot:1 2\n"
+        ),
+        total_samples=2,
     )
-    with pytest.raises(SnapshotError, match="total_samples"):
-        save_snapshot(bad_total)
+    snapshot = save_snapshot(run_dir)
+    assert snapshot.total_samples == 2
+    assert snapshot.manifest["total_samples"] == 2
+    assert snapshot.manifest["folded_total"] == 6
+    assert snapshot.folded_total() == 6
+    assert snapshot.tree()["value"] == 6
+    assert load_snapshot(snapshot.root, verify=True).folded_total() == 6
+
+    # A manifest claiming zero intervals cannot contain stacks.
+    zero_total = write_session(
+        root,
+        "s_20261230T100000_4003",
+        folded_text="tid:1;app.py:hot:1 5\n",
+        total_samples=0,
+    )
+    with pytest.raises(SnapshotError, match="total_samples=0"):
+        save_snapshot(zero_total)
 
     missing_binary = write_session(
         root, "s_20261230T100000_4002", folded_text="tid:1;app.py:hot:1 5\n"
@@ -407,7 +431,8 @@ def test_cli_attach_saves_snapshot_artifacts_on_every_complete_session(tmp_path)
         assert manifest["binary"] == "samples.bin"
         assert manifest["source_session"] == run_dir.name
         loaded = load_snapshot(run_dir, verify=True)
-        assert loaded.folded_total() == source["total_samples"] > 0
+        assert manifest["folded_total"] == loaded.folded_total() >= source["total_samples"]
+        assert loaded.folded_total() > 0
         assert loaded.binary_path.stat().st_size > 0
     finally:
         kill_tree(proc.pid)

@@ -156,7 +156,10 @@ and file+function flamegraph matching (including `Worker.burn`).
 Decision: every completed capture is materialized by `pulse/engine/snapshot.py` into
 `runs/<id>/manifest.json`, `folded.txt` (all C2 chunks merged, duplicate stacks summed,
 sorted deterministically) and `samples.bin`, next to the untouched C1 producer files.
-`manifest.json` is C5-compatible plus additive snapshot fields and checksums;
+`manifest.json` is C5-compatible plus additive snapshot fields and checksums
+(`total_samples` stays the producer's sampling-interval count; `folded_total` records
+the sum of merged stack counts, which is >= intervals when one sample has several
+active threads/tasks);
 `pulse/server/store.py` keeps a simple SQLite index at `runs/snapshots.sqlite3` with one
 explicit column per queryable field, supports save/list/label/load/delete/prune, and
 rebuilds missing or stale rows from manifests on disk.

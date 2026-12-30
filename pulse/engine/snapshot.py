@@ -158,6 +158,12 @@ def validate_c5_manifest(raw: object) -> dict[str, Any]:
     if not isinstance(data["status"], str) or not data["status"]:
         raise ManifestError("status must be a non-empty string")
 
+    folded_total = data.get("folded_total")
+    if folded_total is not None and (
+        not _is_int(folded_total) or folded_total < 0
+    ):
+        raise ManifestError("folded_total must be a non-negative integer")
+
     version = data.get("snapshot_version")
     if version is not None and version != SNAPSHOT_VERSION:
         raise ManifestError(f"unsupported snapshot_version: {version!r}")
@@ -361,10 +367,13 @@ def save_snapshot(
 
     counts = _aggregate_chunks(_session_chunks(source_dir))
     folded_total = sum(counts.values())
-    if folded_total != source["total_samples"]:
+    # A single sampling interval can contain several stacks (one per active thread
+    # or async task), so folded counts are >= the C5 `total_samples` interval count.
+    # Keep `total_samples` as the producer's value and record the stack total separately.
+    if source["total_samples"] == 0 and folded_total > 0:
         raise SnapshotError(
-            "folded chunk total does not match session total_samples: "
-            f"folded={folded_total}, manifest={source['total_samples']}"
+            "session manifest total_samples=0 but folded chunks contain stacks: "
+            f"folded={folded_total}"
         )
 
     try:
@@ -389,7 +398,8 @@ def save_snapshot(
             "label": effective_label,
             "folded": FOLDED_NAME,
             "binary": BINARY_NAME,
-            "total_samples": folded_total,
+            "total_samples": source["total_samples"],
+            "folded_total": folded_total,
             "snapshot_version": SNAPSHOT_VERSION,
             "source_session": source["id"],
             "saved_at": _utc_now(),
@@ -453,10 +463,11 @@ def load_snapshot(snapshot_dir: str | Path, *, verify: bool = False) -> Snapshot
             if recorded_hash is not None and _sha256(path) != recorded_hash:
                 raise SnapshotError(f"{path.name} checksum mismatch")
         actual_total = snapshot.folded_total()
-        if actual_total != snapshot.total_samples:
+        recorded_total = manifest.get("folded_total", snapshot.total_samples)
+        if actual_total != recorded_total:
             raise SnapshotError(
-                "folded total does not match manifest total_samples: "
-                f"folded={actual_total}, manifest={snapshot.total_samples}"
+                "folded total does not match manifest folded_total: "
+                f"folded={actual_total}, manifest={recorded_total}"
             )
     return snapshot
 

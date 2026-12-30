@@ -250,9 +250,12 @@ runs/<session_id>/
 field is `"folded.txt"` and its `binary` field is `"samples.bin"`, both relative to the
 snapshot directory. Additive snapshot fields are `snapshot_version` (`1`),
 `source_session` (the producer session id), `saved_at`, `folded_bytes`,
-`binary_bytes`, `folded_sha256`, `binary_sha256` and `folded_lines`. `folded.txt` merges
-duplicate stacks across chunks and is sorted by count descending then stack ascending;
-its counts sum to `total_samples`. Unknown additive fields must be ignored as usual.
+`binary_bytes`, `folded_sha256`, `binary_sha256`, `folded_lines` and `folded_total`.
+`folded.txt` merges duplicate stacks across chunks and is sorted by count descending
+then stack ascending; its counts sum to `folded_total`. `total_samples` keeps its C5
+meaning (successful sampling intervals); one interval may record stacks from several
+active threads or async tasks, so `folded_total` is typically >= `total_samples`.
+Unknown additive fields must be ignored as usual.
 
 `pulse/server/store.py` keeps a rebuildable SQLite index (`runs/snapshots.sqlite3`)
 with one explicit column per queryable manifest field (id, label, captured_at, pid,
