@@ -60,3 +60,29 @@ server every 2 s instead of streaming raw samples.
 - Live check (2026-12-28): three `/block` alerts arrived 166/192/237 ms after the end
   of the blocking call with `app.py:18`, `co_qualname: block`, medium severity; a late
   subscriber replayed all three ids.
+
+## T3.1 verification (2026-12-30)
+
+- `pulse/engine/snapshot.py`: `save_snapshot` validates the producer `session.json`
+  against C5, parses/merges every `chunks/*.folded` C2 line, rejects folded-total
+  mismatch or missing `samples.bin`, writes `folded.txt` (sorted, LF-only),
+  `samples.bin` and C5-compatible `manifest.json` atomically, records SHA-256 and byte
+  sizes, and rejects path escape/size/checksum tampering on load. `load_snapshot`,
+  `update_snapshot_label` and `validate_c5_manifest` are the shared engine API.
+- `pulse/server/store.py`: `SnapshotStore` owns `runs/snapshots.sqlite3` with explicit
+  columns and label/captured_at indexes; `save/list_snapshots/label/load/delete/forget/
+  prune/rebuild_index` are synchronized and safe across restarts; saving an external
+  session copies it into the store root; retention keeps the newest N (default 50).
+  The index is derived: it syncs from manifests on list and rebuilds if deleted.
+- Integration: `pulse attach`/`pulse stream` save a snapshot after every successful
+  capture (`manifest.json`, `folded.txt`, existing `samples.bin`) without touching
+  `session.json`/`chunks/`. FastAPI adds `GET /api/snapshots` (optional `label`),
+  `GET /api/snapshots/{id}`, `POST /api/snapshots/{id}/label`,
+  `GET /api/snapshots/{id}/tree` (normalized `[task N]` bands) and
+  `POST /api/sessions/{id}/snapshot`.
+- Tests (`tests/test_snapshot.py`, 22 tests): two labelled snapshots survive a new
+  store/restart and reload with identical totals; duplicate-stack merge and standalone
+  export; C5 validation matrix; mismatched total/missing binary/tampering/path escape;
+  retention pruning and index rebuild; external copy/delete/forget; HTTP list/filter/
+  label/get/tree/404 and snapshot creation; live chaos `pulse attach` saves verifiable
+  snapshot artifacts.

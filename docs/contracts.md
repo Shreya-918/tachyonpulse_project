@@ -232,6 +232,37 @@ fell back to thread sampling. The dashboard must show a badge when this is true.
 
 ---
 
+## C8 - Snapshot artifacts (additive, T3.1)
+
+After a completed capture the controller materializes a durable snapshot next to the
+C1 producer files in `runs/<session_id>/`:
+
+```
+runs/<session_id>/
+  session.json          # C5 producer manifest, unchanged
+  chunks/               # C1/C2/C7 producer chunks, unchanged
+  samples.bin           # binary profile (same file as C1)
+  manifest.json         # C5-compatible snapshot manifest, written atomically
+  folded.txt            # canonical merged C2 folded stacks, LF-only UTF-8
+```
+
+`manifest.json` contains every C5 field and passes the same validation. Its `folded`
+field is `"folded.txt"` and its `binary` field is `"samples.bin"`, both relative to the
+snapshot directory. Additive snapshot fields are `snapshot_version` (`1`),
+`source_session` (the producer session id), `saved_at`, `folded_bytes`,
+`binary_bytes`, `folded_sha256`, `binary_sha256` and `folded_lines`. `folded.txt` merges
+duplicate stacks across chunks and is sorted by count descending then stack ascending;
+its counts sum to `total_samples`. Unknown additive fields must be ignored as usual.
+
+`pulse/server/store.py` keeps a rebuildable SQLite index (`runs/snapshots.sqlite3`)
+with one explicit column per queryable manifest field (id, label, captured_at, pid,
+rate_hz, mode, async flags, blocker flags, total_samples, status, hashes, paths).
+Labels are `"A"`, `"B"` or `null`; retention keeps the newest N snapshots (default 50)
+and deletes older snapshot directories/index rows. The on-disk manifest remains the
+source of truth; deleting the database and listing/loading rebuilds the index.
+
+---
+
 ## Versioning
 
 - Additive changes (new optional fields) → version stays, consumers must ignore unknown fields.

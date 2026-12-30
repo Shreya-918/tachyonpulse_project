@@ -39,7 +39,7 @@ def test_python_version_is_pinned() -> None:
 
 def test_contracts_document_defines_all_sections() -> None:
     text = (ROOT / "docs" / "contracts.md").read_text(encoding="utf-8")
-    for tag in ("C1", "C2", "C3", "C4", "C5", "C6", "C7"):
+    for tag in ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"):
         assert f"## {tag}" in text, f"contracts.md is missing {tag}"
 
 

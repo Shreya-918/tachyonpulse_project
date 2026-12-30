@@ -151,3 +151,23 @@ ids, late-subscriber replay of all three, clean detach. Unit/UI tests pin severi
 boundaries (49.9/50/199.9/200 ms), 200-alert cap, dedupe by id, session filtering,
 partial/malformed lines, slow-client alert survival while the frame queue overflows,
 and file+function flamegraph matching (including `Worker.burn`).
+
+**ADR-013 - Snapshot files on disk with a rebuildable SQLite index.**
+Decision: every completed capture is materialized by `pulse/engine/snapshot.py` into
+`runs/<id>/manifest.json`, `folded.txt` (all C2 chunks merged, duplicate stacks summed,
+sorted deterministically) and `samples.bin`, next to the untouched C1 producer files.
+`manifest.json` is C5-compatible plus additive snapshot fields and checksums;
+`pulse/server/store.py` keeps a simple SQLite index at `runs/snapshots.sqlite3` with one
+explicit column per queryable field, supports save/list/label/load/delete/prune, and
+rebuilds missing or stale rows from manifests on disk.
+Why: diffing needs durable, comparable artifacts and the stdlib differential oracle
+requires the binary baseline (ADR-004); folded text is the replay/UI source. SQLite is
+a derived index, not the storage format: JSON manifests stay human-readable and survive
+schema changes or a deleted database, while explicit columns make label/date queries
+and retention cheap without a JSON-blob table. Retention is a hard cap of N newest
+snapshots (default 50) so the runs directory cannot grow without bound.
+Verified (T3.1): two A/B-labelled snapshots survive a fresh store instance/restart and
+reload with identical totals (4063 and 12), labels filter correctly, checksum/total
+tampering and path traversal are rejected, retention keeps the newest N and removes
+old directories/rows, deleting the index rebuilds from disk, and CLI `pulse attach`
+saves snapshot artifacts automatically on a completed live capture.

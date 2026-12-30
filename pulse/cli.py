@@ -226,6 +226,18 @@ def _finish_session(
     )
 
 
+def _save_snapshot(session: Any, prog: str) -> None:
+    """Materialize the durable snapshot files after a successful capture."""
+    from pulse.engine.snapshot import SnapshotError, save_snapshot
+
+    try:
+        snapshot = save_snapshot(session.root)
+    except (SnapshotError, OSError) as exc:
+        print(f"{prog}: warning: snapshot not saved: {exc}", file=sys.stderr)
+        return
+    print(f"snapshot {snapshot.manifest_path} ({snapshot.total_samples} samples)")
+
+
 def _attach(args: argparse.Namespace) -> int:
     from pulse.agent.pid_resolver import PidResolverError, resolve
     from pulse.agent.sampler import Sampler, SamplerError
@@ -291,6 +303,7 @@ def _attach(args: argparse.Namespace) -> int:
 
         _finish_session(session, result.samples, sampler=sampler)
         print(result.summary())
+        _save_snapshot(session, "pulse attach")
         return 0
     finally:
         _stop_blocker_pipeline(blocker_runtime, "pulse attach")
@@ -362,6 +375,7 @@ def _stream(args: argparse.Namespace) -> int:
 
         _finish_session(session, result.samples, sampler=sampler)
         print(result.summary())
+        _save_snapshot(session, "pulse stream")
         return 0
     finally:
         _stop_blocker_pipeline(blocker_runtime, "pulse stream")

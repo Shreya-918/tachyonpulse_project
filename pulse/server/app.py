@@ -40,8 +40,10 @@ from pydantic import (
 
 from pulse import __version__
 from pulse.engine.folded import FoldedParseError, parse_file
+from pulse.engine.snapshot import SnapshotError
 from pulse.engine.tasks import normalize_task_tree
 from pulse.engine.tree import TreeNode, build_tree
+from pulse.server.store import SnapshotNotFound, SnapshotStore
 from pulse.server.ws import DEFAULT_HEARTBEAT_S, StreamHub, StreamSnapshot
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -96,6 +98,14 @@ class SessionCreate(BaseModel):
         if self.blocker_threshold_ms is not None and not self.blocker:
             raise ValueError("blocker_threshold_ms requires blocker=true")
         return self
+
+
+class SnapshotLabelUpdate(BaseModel):
+    """Request body for ``POST /api/snapshots/{id}/label``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: Label | None = None
 
 
 class SessionManifest(BaseModel):
@@ -158,6 +168,7 @@ class SessionManager:
         self.start_timeout_s = start_timeout_s
         self._lock = threading.RLock()
         self._processes: dict[str, subprocess.Popen[str]] = {}
+        self.snapshots = SnapshotStore(self.runs_root)
 
     # ---- helpers ----------------------------------------------------------
     def _check_id(self, session_id: str) -> None:
@@ -360,6 +371,25 @@ class SessionManager:
                 shutil.rmtree(run_dir)
             except OSError as exc:
                 raise SessionStoreError(f"cannot remove {run_dir}: {exc}") from exc
+            with suppress(OSError, RuntimeError):
+                self.snapshots.forget(session_id)
+
+    # ---- snapshots (T3.1) -------------------------------------------------
+    def list_snapshots(self, *, label: str | None = None) -> list[dict[str, Any]]:
+        return self.snapshots.list_snapshots(label=label)
+
+    def load_snapshot(self, snapshot_id: str):
+        return self.snapshots.load(snapshot_id)
+
+    def label_snapshot(self, snapshot_id: str, label: str | None) -> dict[str, Any]:
+        return self.snapshots.label(snapshot_id, label).manifest
+
+    def snapshot_tree(self, snapshot_id: str) -> TreeNode:
+        snapshot = self.snapshots.load(snapshot_id)
+        return normalize_task_tree(snapshot.tree())
+
+    def save_snapshot(self, session_id: str, *, label: str | None | object = ...):
+        return self.snapshots.save(session_id, label=label)
 
     def tree(self, session_id: str) -> TreeNode:
         with self._lock:
@@ -563,6 +593,49 @@ def create_app(
             return sessions().tree(session_id)
         except SessionNotFound as exc:
             raise HTTPException(status_code=404, detail="session not found") from exc
+        except SessionStoreError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @application.get("/api/snapshots")
+    def list_snapshots(label: Label | None = None) -> list[dict[str, Any]]:
+        return sessions().list_snapshots(label=label)
+
+    @application.get("/api/snapshots/{snapshot_id}")
+    def get_snapshot(snapshot_id: str) -> dict[str, Any]:
+        try:
+            return sessions().load_snapshot(snapshot_id).manifest
+        except SnapshotNotFound as exc:
+            raise HTTPException(status_code=404, detail="snapshot not found") from exc
+        except SnapshotError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @application.post("/api/snapshots/{snapshot_id}/label")
+    def label_snapshot(snapshot_id: str, request: SnapshotLabelUpdate) -> dict[str, Any]:
+        try:
+            return sessions().label_snapshot(snapshot_id, request.label)
+        except SnapshotNotFound as exc:
+            raise HTTPException(status_code=404, detail="snapshot not found") from exc
+        except SnapshotError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @application.get("/api/snapshots/{snapshot_id}/tree", response_model=TreeNodeModel)
+    def snapshot_tree(snapshot_id: str) -> TreeNode:
+        try:
+            return sessions().snapshot_tree(snapshot_id)
+        except SnapshotNotFound as exc:
+            raise HTTPException(status_code=404, detail="snapshot not found") from exc
+        except SnapshotError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @application.post("/api/sessions/{session_id}/snapshot")
+    def save_session_snapshot(session_id: str) -> dict[str, Any]:
+        try:
+            snapshot = sessions().save_snapshot(session_id)
+            return snapshot.manifest
+        except SnapshotNotFound as exc:
+            raise HTTPException(status_code=404, detail="session not found") from exc
+        except SnapshotError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except SessionStoreError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 

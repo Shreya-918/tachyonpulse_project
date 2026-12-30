@@ -19,8 +19,12 @@ sessions, and streams a live flamegraph to a React dashboard.
 > T2.5 blocker event pipeline complete (opt-in `--blocker`, controller-persisted C6
 > `blockers.jsonl`, server binary tailing, separate alert queue/history, C4 alerts,
 > dashboard toast/timeline and file+function flamegraph highlighting; live `/block`
-> -> WebSocket alert in 166-237 ms). See `docs/spike-report.md` and
-> `docs/contracts.md` for the evidence and frozen contracts.
+> -> WebSocket alert in 166-237 ms);
+> T3.1 snapshot store complete (durable `manifest.json` / `folded.txt` / `samples.bin`
+> per session, C5 manifest validation, rebuildable SQLite index, A/B labels, retention,
+> snapshot list/label/load/tree API; saved automatically after every completed
+> attach/stream). See `docs/spike-report.md`, `docs/contracts.md` and
+> `docs/decisions.md` for the evidence and frozen contracts.
 
 ---
 
@@ -36,6 +40,7 @@ sessions, and streams a live flamegraph to a React dashboard.
 | Event-loop blocker detection via `sys.monitoring` (>20 ms) | `pulse/agent/monitor.py` (T2.4) |
 | Blocker C6 pipeline, C4 WebSocket alerts, dashboard toast/timeline + frame highlight | `pulse/agent/blockers.py`, `pulse/server/alerts.py`, `pulse/ui/` (T2.5) |
 | Folded stacks, trees, snapshots, diff engine | `pulse/engine/` |
+| Durable snapshot store, SQLite index, A/B labels, retention | `pulse/engine/snapshot.py`, `pulse/server/store.py` (T3.1) |
 | Rust accelerator for fold/tree/diff | `rust/pulse_fold/` |
 | FastAPI + WebSocket backend, hung-process watcher | `pulse/server/` |
 | React + d3-flame-graph dashboard | `pulse/ui/` |
