@@ -39,7 +39,7 @@ Record each result in `docs/spike-report.md`.
 | T2.3 | injection agent | `pulse/agent/inject.py` + `pulse/agent/monitor.py`: temp bootstrap via `sys.remote_exec`, token-checked loopback JSONL `hello`/`bye`, daemon control thread, `sys.monitoring` tool reserve + detach cleanup |
 | T2.4 | blocker detector | `pulse/agent/monitor.py`: `BlockerDetector` times only coroutine/async-generator segments (`PY_START`/`PY_RESUME`/`PY_THROW` -> `PY_YIELD`/`PY_RETURN`/`PY_UNWIND`), `DISABLE` for non-async code on start/resume/yield/return, watchdog captures blocking line via `sys._current_frames()`, innermost-only alert per nested block, `restart_events()` on install, threshold in bootstrap; events sent over T2.3 loopback JSONL |
 | T2.5 | blocker events (C6) | `pulse/agent/blockers.py` (`BlockerPump` normalizes socket events and persists C6 with LF newlines, unique ids, dedupe, additive `co_qualname`/`await_chain_qualnames`/`await_chain_files`), `--blocker` opt-in pipeline, empty `blockers.jsonl` per session, server alert tailing + UI toast/timeline/highlight |
-| T2.6 | overhead audit | planned |
+| T2.6 | overhead audit | `bench/load.py` (separate-process HTTP/1.1 load generator), `bench/overhead.py` (pinned 10-block randomized matrix, validity gates, drift gate, retry rule, separate blocker/async costs), `docs/overhead.md` (recorded results), sampler/chunk hardening (sanitized binary/folded frames, atomic folds, rotation retry, chunked RLE batching fix) |
 
 ## Week 3
 
@@ -118,3 +118,40 @@ Hung-process dump command · hardening · viva notes
   alert arrival over WebSocket was 166/192/237 ms (all < 1 s). `blockers.jsonl` had LF
   newlines only and no transport `type`; a late subscriber replayed all three alert
   ids; detach/cleanup succeeded and the server stayed healthy.
+
+## T2.6 verification (2026-12-30/31)
+
+- Protocol (ADR-014): real chaos target (`--no-workers` main batches, plus a separate
+  workers-on 1 kHz batch), real `pulse stream --interval 1 --mode wall`, and a
+  separate-process HTTP/1.1 generator against `/fast`; 10 s warmup + 15 s measured
+  window + 8 s capture tail; concurrency 64 from pinned calibration; 10 blocks of a
+  seeded random permutation per batch; pins target CPU 8, generator CPU 10, capture
+  CPU 0; blocker threshold 20 ms; `gil` never used because it records different samples.
+- Final raw dataset: 110/110 attempts valid, 0 retries, 0 client errors; minimum server
+  CPU 95.515% (gate ≥85%), maximum generator CPU 60.52% (gate ≤70%); all non-control
+  manifests complete; chunks cover the measured window with min pre-margin 11.771 s,
+  min post-margin 5.431 s, max gap 0.0265 s; minimum achieved cadence 99.718 Hz at
+  100 Hz and 995.689 Hz at 1 kHz (gate ≥90%).
+- Results (`docs/overhead.md`):
+  - 100 Hz `wall`, no workers: **INCONCLUSIVE** — control drift 2.286% > 2.0%
+    (observed sampler-only +3.02%, sampler+blocker +67.65%; no pass/fail claim).
+  - 1 kHz `wall`, no workers: control drift 0.789%; sampler-only **FAIL** (+2.54%),
+    async-aware **PASS** (+0.54%), sampler+blocker **FAIL** (+67.36%, incremental
+    blocker cost +66.51% reported separately).
+  - 1 kHz `wall`, workers on (separate): control drift 0.032%; sampler-only
+    **PASS** (+1.67%), async-aware **PASS** (+1.38%), sampler+blocker **FAIL** (+67.44%,
+    incremental blocker cost +66.88%).
+- Agent-free verification: every sampler-only (30) and async-aware (20) run reports
+  `clean_probe_ok=true`, no `pulse-agent`/`pulse-watchdog` threads, no
+  `tachyonpulse-monitor` tool, `blocker=false`/null threshold, no `blocker  on` output,
+  and a 0-byte `blockers.jsonl`. Async-aware runs all report `async_aware=true`,
+  `async_mode=running`, `fallback=false`.
+- Windows unwinder caveat: `achieved_hz` counts attempt cadence; successful-stack rate
+  and capture error rate are reported separately (up to 68.0% failed attempts at
+  100 Hz; async-aware `running` was much higher at 859-883 successful Hz with
+  11.9-14.3% errors).
+- Hardening found during the audit: lone-surrogate frames are sanitized before
+  `BinaryWriter.write_sample` (previously killed the writer and capture), folded writes
+  are atomic, rotation retries a poisoned window up to 3 times before dropping it, and
+  chunked captures disable stdlib RLE timestamp batching that misattributed timestamps
+  to the open chunk. Regression tests use real `BinaryCollector`/`BinaryReader`.

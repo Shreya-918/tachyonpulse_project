@@ -1,13 +1,16 @@
 """T1.4 guards: one sampler pass writes folded + binary and reports plain stats."""
 from __future__ import annotations
 
+import _remote_debugging as rd
 import socket
 import subprocess
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 from profiling.sampling import CollapsedStackCollector
+from profiling.sampling.binary_collector import BinaryCollector
 from profiling.sampling.binary_reader import BinaryReader
 
 import httpx
@@ -19,11 +22,13 @@ RUN = ROOT / "targets" / "chaos_app" / "run.py"
 
 sys.path.insert(0, str(ROOT))
 from pulse.agent import pid_resolver as resolver
+from pulse.agent.chunks import ChunkWriter
 from pulse.agent.sampler import (
     MODE_CONSTANTS,
     Sampler,
     SamplerError,
     SamplerResult,
+    _TeeCollector,
     interval_usec_for,
 )
 
@@ -257,6 +262,99 @@ def test_async_aware_sampling_captures_tasks(server, tmp_path) -> None:
     replay_path = tmp_path / "async.replay.folded"
     replay.export(str(replay_path))
     assert "<task>:" in replay_path.read_text(encoding="utf-8")
+
+
+def test_build_result_counts_folded_lines_without_decoding(tmp_path) -> None:
+    folded = tmp_path / "chunks" / "000001.folded"
+    folded.parent.mkdir()
+    data = b"tid:1;app.py:ok:1 2\n\n\xff\xfe bad bytes 1\r\n"
+    folded.write_bytes(data)
+    binary = tmp_path / "samples.bin"
+    binary.write_bytes(b"x")
+    sampler = Sampler(1, folded_path=folded, binary_path=binary, rate_hz=100, duration_s=1.0)
+    sampler._chunks = ()
+    tee = types.SimpleNamespace(stats={}, intervals=4, errors=1)
+    result = sampler._build_result(tee, 1.0)  # type: ignore[arg-type]
+    assert result.folded_lines == 2
+    assert result.folded_bytes == len(data)
+    assert result.binary_bytes == 1
+    assert result.samples == 4
+    assert result.errors == 1
+
+
+def test_tee_collector_does_not_batch_timestamps_for_chunk_writer(tmp_path) -> None:
+    class FakeBinary:
+        def collect(self, frames, **kwargs) -> None:
+            pass
+
+        def collect_failed_sample(self) -> None:
+            pass
+
+    writer = ChunkWriter(tmp_path / "chunks", interval_s=1.0, rate_hz=100)
+    chunk_tee = _TeeCollector(writer, FakeBinary())  # type: ignore[arg-type]
+    assert chunk_tee.aggregating is False
+    plain_tee = _TeeCollector(
+        CollapsedStackCollector(10_000), FakeBinary()  # type: ignore[arg-type]
+    )
+    assert plain_tee.aggregating is True
+
+
+def test_tee_collector_sanitizes_surrogate_frames_before_binary_write(tmp_path) -> None:
+    location = rd.LocationInfo((1, 1, -1, -1))
+
+    def stack(filename: str, funcname: str) -> list:
+        frame = rd.FrameInfo((filename, location, funcname, None))
+        thread = rd.ThreadInfo((1234, 0, [frame]))
+        return [rd.InterpreterInfo((0, [thread]))]
+
+    bad = stack("app\ud905.py", "bad\ud905func")
+    good = stack("app.py", "hot")
+    binary_path = tmp_path / "samples.bin"
+    writer = ChunkWriter(tmp_path / "chunks", interval_s=1.0, rate_hz=1000)
+    binary = BinaryCollector(str(binary_path), 1000)
+    tee = _TeeCollector(writer, binary)
+    tee.collect(bad)
+    tee.collect(good)
+    binary.export()
+    assert writer.rotate_if_due(now=time.monotonic() + 2.0) is not None
+
+    folded = next((tmp_path / "chunks").glob("*.folded")).read_text(encoding="utf-8")
+    assert "app?.py:bad?func" in folded
+    assert "app.py:hot" in folded
+    with BinaryReader(str(binary_path)) as reader:
+        assert reader.get_info()["sample_count"] == 2
+        replay = CollapsedStackCollector(1000)
+        assert reader.replay_samples(replay) == 2
+    replayed = dict(replay.stack_counter)
+    assert replayed[((("app?.py", 1, "bad?func"),), 1234)] == 1
+    assert replayed[((("app.py", 1, "hot"),), 1234)] == 1
+
+
+def test_rotate_loop_survives_exceptions_and_keeps_ticking() -> None:
+    stop = threading.Event()
+    calls: list[int] = []
+    errors: list[str] = []
+
+    class FlakyWriter:
+        def rotate_if_due(self) -> None:
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("bad frame")
+            stop.set()
+
+        def note_rotation_error(self, exc: BaseException) -> None:
+            errors.append(str(exc))
+
+    thread = threading.Thread(
+        target=Sampler._rotate_loop,
+        args=(FlakyWriter(), stop),
+        daemon=True,
+    )
+    thread.start()
+    thread.join(timeout=2.0)
+    assert not thread.is_alive()
+    assert len(calls) == 2
+    assert errors == ["bad frame"]
 
 
 def test_dead_pid_raises_sampler_error(tmp_path) -> None:

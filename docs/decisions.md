@@ -174,3 +174,41 @@ reload with identical totals (4063 and 12), labels filter correctly, checksum/to
 tampering and path traversal are rejected, retention keeps the newest N and removes
 old directories/rows, deleting the index rebuilds from disk, and CLI `pulse attach`
 saves snapshot artifacts automatically on a completed live capture.
+
+**ADR-014 - T2.6 overhead audit: pin cores, separate costs, gate on drift.**
+Decision: `bench/overhead.py` runs the real chaos target, the real `pulse stream`
+pipeline and the separate-process HTTP/1.1 generator in `bench/load.py`; it never mocks
+capture or load. The matrix is 10 blocks of a seeded random permutation of configs
+(seed `20261229`), 10 valid runs per config, 10 s warmup, 15 s measured window and an
+8 s capture tail. Concurrency is fixed at 64 from the pinned calibration pilot.
+For the recorded run the target is pinned to CPU 8 (high priority), the generator to
+CPU 10 and capture to CPU 0; explicit pin flags are stored in every raw row and summary.
+Why pinning: unpinned runs migrated across P-cores (0-3) and E-cores (4-11) and produced
+20-100% control swings, which makes a 2% gate meaningless. Target/generator get quiet
+E-cores so the server is saturated without competing with the capture or each other;
+capture stays on a P-core so the 1 kHz ticker (especially with the blocker monitor's
+`sys.monitoring` callbacks) does not miss its cadence. CLI defaults stay unpinned so the
+tool is not host-specific; the exact flags live in `bench/README.md` and
+`docs/overhead.md`.
+Retry rule: `--max-attempts 2` is the default. An invalid attempt is retried immediately
+in the same slot with a fresh target and incremented `attempt`; every attempt is stored
+in the raw CSV and kept on disk, only valid attempts enter the summary, and fewer than
+10 valid runs leaves the batch `incomplete`.
+Validity separately checks zero client errors, target alive, server CPU >=85%,
+generator CPU <=70%, C5 manifest flags/PID/rate/mode, C7 chunk coverage
+(`[measure_start - 0.5 s, measure_end + 0.5 s]`, max gap <=0.5 s), achieved attempt
+cadence >=90% of requested (successful stack rate and unwinder failure fraction are
+reported separately, never hidden), async-aware flags without fallback, and an agent-free
+warmup probe for sampler-only/async-aware (no `pulse-agent`/`pulse-watchdog` thread or
+`tachyonpulse-monitor` tool, blocker flag off, empty `blockers.jsonl`). The blocker
+incremental cost is computed against sampler-only and reported separately; async-aware
+is compared against control; neither is folded into the sampler-only number.
+Why: Windows Python 3.15 unwinding under load fails a large fraction of attempts and the
+host scheduler/power state made unpinned medians unreliable; the audit must make every
+decision reproducible and be honest about what was actually measured.
+Hardening shipped with T2.6: chunk folded writes sanitize arbitrary/garbage frame strings
+(catching even `SystemError`/hostile `str` subclasses) and replace files atomically;
+rotation failures are counted and retried three times before dropping a poisoned window
+without advancing the chunk sequence number; the chunked `_TeeCollector` disables the
+stdlib RLE batching
+so timestamps from earlier seconds are not attributed to the currently open chunk.

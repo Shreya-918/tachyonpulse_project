@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUN = ROOT / "targets" / "chaos_app" / "run.py"
 
 sys.path.insert(0, str(ROOT))
-from pulse.agent.chunks import ChunkWriter
+from pulse.agent.chunks import ChunkWriter, _sanitize_text, _write_folded
 from pulse.cli import main
 
 C7_FIELDS = {
@@ -176,6 +176,116 @@ def test_chunk_writer_skips_empty_windows(tmp_path) -> None:
 
     with pytest.raises(ValueError):
         ChunkWriter(tmp_path / "chunks", interval_s=0, rate_hz=500)
+
+
+def test_write_folded_sanitizes_invalid_utf8_and_control_chars(tmp_path) -> None:
+    class FakeCollector:
+        def __init__(self) -> None:
+            self.stack_counter = {
+                ((("~", 0, "<task>\udcf9"), ("app.py", 0, "bad\n;name")), 7): 2,
+                ((("app.py", 0, "ok"),), 7): 3,
+            }
+
+    path = tmp_path / "000001.folded"
+    _write_folded(FakeCollector(), path)  # type: ignore[arg-type]
+    raw = path.read_bytes()
+    text = raw.decode("utf-8")
+    assert "\r" not in text
+    lines = [line for line in text.split("\n") if line]
+    assert len(lines) == 2
+    assert sum(int(line.rsplit(" ", 1)[1]) for line in lines) == 5
+    assert "?" in text
+    # Extra separators from garbage names must not create extra frames/lines.
+    for line in lines:
+        stack, count = line.rsplit(" ", 1)
+        assert stack.startswith("tid:7;")
+        assert all(frame for frame in stack.split(";"))
+        assert int(count) > 0
+
+
+def test_sanitize_text_defeats_hostile_str_subclass(tmp_path) -> None:
+    class Hostile(str):
+        def __str__(self):
+            return self
+
+        def encode(self, *args, **kwargs):
+            return b"\xfd\xfe"
+
+    assert _sanitize_text(Hostile("ok;bad\n")) == "ok?bad?"
+
+    class FakeCollector:
+        def __init__(self) -> None:
+            self.stack_counter = {
+                ((("app.py", 0, Hostile("evil;name")),), Hostile("7")): 1,
+            }
+
+    path = tmp_path / "hostile.folded"
+    _write_folded(FakeCollector(), path)  # type: ignore[arg-type]
+    text = path.read_bytes().decode("utf-8")
+    assert "tid:7;app.py:evil?name:0 1" in text
+
+
+def test_chunk_writer_recovers_from_rotation_failure(tmp_path, monkeypatch) -> None:
+    import pulse.agent.chunks as chunks_module
+
+    original = chunks_module._write_folded
+    calls = {"count": 0}
+
+    def flaky(collector, path):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise OSError("transient write failure")
+        return original(collector, path)
+
+    monkeypatch.setattr(chunks_module, "_write_folded", flaky)
+    writer = ChunkWriter(tmp_path / "chunks", interval_s=1.0, rate_hz=100)
+    writer.collect(fake_stack(), timestamps_us=[1, 2])
+    now = time.monotonic()
+    assert writer.rotate_if_due(now=now + 2.0) is None
+    assert writer.rotation_failures == 1
+    assert "OSError" in (writer.last_rotation_error or "")
+    assert writer.chunks == ()
+    assert not list((tmp_path / "chunks").glob("*.folded"))
+
+    first = writer.rotate_if_due(now=now + 2.1)
+    assert first is not None
+    assert first.seq == 1
+    assert first.samples == 2
+    assert writer.rotation_failures == 1
+    assert not list((tmp_path / "chunks").glob("*.tmp"))
+
+
+def test_chunk_writer_drops_poisoned_window_after_three_failures(tmp_path, monkeypatch) -> None:
+    import pulse.agent.chunks as chunks_module
+
+    original = chunks_module._write_folded
+    calls = {"count": 0}
+
+    def poisoned(collector, path):
+        calls["count"] += 1
+        if calls["count"] <= 3:
+            raise OSError("persistent failure")
+        return original(collector, path)
+
+    monkeypatch.setattr(chunks_module, "_write_folded", poisoned)
+    writer = ChunkWriter(tmp_path / "chunks", interval_s=1.0, rate_hz=100)
+    writer.collect(fake_stack(), timestamps_us=[1, 2])
+    now = time.monotonic()
+    for offset in (2.0, 2.1, 2.2):
+        assert writer.rotate_if_due(now=now + offset) is None
+    assert writer.rotation_failures == 3
+
+    # The poisoned window was reset at now+2.2; a fresh 1s window writes seq 1.
+    writer.collect(fake_stack(), timestamps_us=[3])
+    assert writer.rotate_if_due(now=now + 2.9) is None
+    first = writer.rotate_if_due(now=now + 4.0)
+    assert first is not None
+    assert first.seq == 1
+    assert first.samples == 1
+    assert sorted(p.name for p in (tmp_path / "chunks").iterdir()) == [
+        "000001.folded",
+        "000001.json",
+    ]
 
 
 def test_stream_cli_writes_chunks_and_manifest(server, tmp_path, capsys) -> None:

@@ -11,6 +11,7 @@ Layer: ``pulse.agent`` (C0). Writes only inside ``chunks/``.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import threading
@@ -46,22 +47,72 @@ class ChunkInfo:
         }
 
 
+def _sanitize_text(value: object) -> str:
+    """Make one folded field safe to write as a single valid UTF-8 frame part.
+
+    The stdlib unwinder can occasionally return garbage strings for unknown frames
+    (lone surrogates or arbitrary code points). C2 promises UTF-8 lines with one frame
+    per ``;`` and one record per line, so replace surrogates/control characters and
+    separators instead of emitting WTF-8 or breaking the line structure.
+    """
+    try:
+        # Fast path for ordinary Python filenames/functions: C-level checks avoid a
+        # per-character Python loop on every sampled frame.
+        if (
+            type(value) is str
+            and value.isascii()
+            and value.isprintable()
+            and ";" not in value
+        ):
+            return value
+        text = str(value)
+        # Filter code points directly: no decode step means no codec can reject a
+        # garbage unwinder string, and replacing lone surrogates keeps UTF-8 output valid.
+        # ``"".join`` always returns an exact plain ``str``, even if ``value`` was a
+        # ``str`` subclass with an overridden ``encode``. The whole loop is inside the
+        # guard because a malformed C-level frame string can even raise SystemError
+        # while being constructed or iterated; one bad field must not lose a chunk.
+        return "".join(
+            "?"
+            if ord(char) < 32
+            or ord(char) == 127
+            or char == ";"
+            or 0xD800 <= ord(char) <= 0xDFFF
+            else char
+            for char in text
+        )
+    except Exception:  # noqa: BLE001 - sanitization must never fail a chunk write
+        return "?"
+
+
 def _write_folded(collector: CollapsedStackCollector, path: Path) -> None:
     """Write C2 folded text exactly like the stdlib collector, without its print()."""
-    lines: list[tuple[str, int]] = []
+    aggregated: dict[str, int] = {}
     for (call_tree, thread_id), count in collector.stack_counter.items():
-        parts = [f"tid:{thread_id}"]
+        parts = [f"tid:{_sanitize_text(thread_id)}"]
         for filename, line, funcname in call_tree:
             if filename == "~" and line == 0:
-                parts.append(funcname)
+                parts.append(_sanitize_text(funcname))
             else:
-                parts.append(f"{os.path.basename(filename)}:{funcname}:{line}")
-        lines.append((";".join(parts), count))
+                clean_file = _sanitize_text(os.path.basename(_sanitize_text(filename)))
+                clean_func = _sanitize_text(funcname)
+                parts.append(f"{clean_file}:{clean_func}:{_sanitize_text(line)}")
+        stack = ";".join(parts)
+        aggregated[stack] = aggregated.get(stack, 0) + int(count)
 
-    lines.sort(key=lambda row: (-row[1], row[0]))
-    with path.open("w", encoding="utf-8", errors="surrogatepass") as handle:
-        for stack, count in lines:
-            handle.write(f"{stack} {count}\n")
+    lines = sorted(aggregated.items(), key=lambda row: (-row[1], row[0]))
+    temporary = path.with_name(f"{path.name}.tmp")
+    try:
+        # Write bytes explicitly: every line is valid UTF-8 with a bare LF. A temp
+        # file + replace keeps a failed rotation from leaving a partial chunk.
+        with temporary.open("wb") as handle:
+            for stack, count in lines:
+                handle.write(f"{stack} {count}\n".encode("utf-8", errors="replace"))
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temporary.unlink(missing_ok=True)
+        raise
 
 
 class ChunkWriter:
@@ -106,6 +157,9 @@ class ChunkWriter:
         self._seq = 0
         self._chunks: list[ChunkInfo] = []
         self._closed = False
+        self._rotation_failures = 0
+        self._last_rotation_error: str | None = None
+        self._window_failures = 0
 
     # ---- collector interface ---------------------------------------------
     def collect(self, stack_frames, timestamps_us=None) -> None:
@@ -139,7 +193,22 @@ class ChunkWriter:
                 return None
             if current - self._chunk_started_monotonic < self.interval_s:
                 return None
-            written = self._close_locked()
+            try:
+                written = self._close_locked()
+            except Exception as exc:  # noqa: BLE001 - a bad window must not kill chunking
+                self._record_error_locked(exc)
+                self._window_failures += 1
+                if self._window_failures >= 3:
+                    # Give up on a poisoned window after three attempts so later
+                    # windows can still be written, and start the next one cleanly.
+                    self._current = CollapsedStackCollector(self.sample_interval_usec)
+                    self._chunk_started_monotonic = current
+                    self._chunk_started_ns = time.time_ns()
+                    self._samples = 0
+                    self._errors = 0
+                    self._window_failures = 0
+                return None
+            self._window_failures = 0
             self._current = CollapsedStackCollector(self.sample_interval_usec)
             self._chunk_started_monotonic = current
             self._chunk_started_ns = time.time_ns()
@@ -147,29 +216,55 @@ class ChunkWriter:
             self._errors = 0
             return written
 
+    def note_rotation_error(self, exc: BaseException) -> None:
+        """Record an error from the ticker's defensive outer catch."""
+        with self._lock:
+            self._record_error_locked(exc)
+
+    def _record_error_locked(self, exc: BaseException) -> None:
+        self._rotation_failures += 1
+        self._last_rotation_error = f"{type(exc).__name__}: {exc}"
+
+    @property
+    def rotation_failures(self) -> int:
+        with self._lock:
+            return self._rotation_failures
+
+    @property
+    def last_rotation_error(self) -> str | None:
+        with self._lock:
+            return self._last_rotation_error
+
     def _close_locked(self) -> ChunkInfo | None:
         if self._samples == 0:
             return None
-        self._seq += 1
-        folded_path = self.chunk_dir / f"{self._seq:06d}.folded"
-        meta_path = self.chunk_dir / f"{self._seq:06d}.json"
-        _write_folded(self._current, folded_path)
-
-        info = ChunkInfo(
-            seq=self._seq,
-            ts_ns=self._chunk_started_ns,
-            samples=self._samples,
-            errors=self._errors,
-            rate_hz=self.rate_hz,
-            async_aware=self.async_aware,
-            fallback=self.fallback,
-            folded_path=folded_path,
-            meta_path=meta_path,
-        )
-        payload = json.dumps(info.manifest()) + "\n"
+        seq = self._seq + 1
+        folded_path = self.chunk_dir / f"{seq:06d}.folded"
+        meta_path = self.chunk_dir / f"{seq:06d}.json"
         temporary = meta_path.with_suffix(".json.tmp")
-        temporary.write_text(payload, encoding="utf-8", newline="\n")
-        os.replace(temporary, meta_path)
+        try:
+            _write_folded(self._current, folded_path)
+            info = ChunkInfo(
+                seq=seq,
+                ts_ns=self._chunk_started_ns,
+                samples=self._samples,
+                errors=self._errors,
+                rate_hz=self.rate_hz,
+                async_aware=self.async_aware,
+                fallback=self.fallback,
+                folded_path=folded_path,
+                meta_path=meta_path,
+            )
+            payload = json.dumps(info.manifest()) + "\n"
+            temporary.write_text(payload, encoding="utf-8", newline="\n")
+            os.replace(temporary, meta_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                temporary.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                folded_path.unlink(missing_ok=True)
+            raise
+        self._seq = seq
         self._chunks.append(info)
         return info
 

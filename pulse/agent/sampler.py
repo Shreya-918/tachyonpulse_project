@@ -32,7 +32,7 @@ from profiling.sampling.constants import (
 from profiling.sampling.sample import SampleProfiler
 from typing import Self
 
-from pulse.agent.chunks import ChunkInfo, ChunkWriter
+from pulse.agent.chunks import ChunkInfo, ChunkWriter, _sanitize_text
 from pulse.agent.probe import PROBE_TIMEOUT_S, EventLoopProbeResult, probe_event_loop
 
 MODE_CONSTANTS = {
@@ -118,6 +118,54 @@ class SamplerResult:
         return "\n".join(lines)
 
 
+def _sanitize_binary_frame(frame):
+    """Return ``frame`` with UTF-8-safe text fields, reusing it when already clean.
+
+    Python 3.15's ``BinaryWriter`` encodes frame filenames/functions through a C
+    UTF-8 path. A lone surrogate from the unwinder raises ``UnicodeEncodeError`` and
+    permanently breaks the writer, killing the whole capture. Sanitizing before the
+    write keeps the binary usable; the same text sanitizer keeps it consistent with
+    the folded C2 output.
+    """
+    filename = _sanitize_text(frame.filename)
+    funcname = _sanitize_text(frame.funcname)
+    if filename is frame.filename and funcname is frame.funcname:
+        return frame
+    return _remote_debugging.FrameInfo(
+        (filename, frame.location, funcname, frame.opcode)
+    )
+
+
+def _sanitize_binary_stacks(stack_frames):
+    """Sanitize an ``InterpreterInfo`` stack without rebuilding clean frames."""
+    result = []
+    changed_stack = False
+    for interpreter in stack_frames:
+        threads = []
+        changed_interpreter = False
+        for thread in interpreter.threads:
+            frames = []
+            changed_thread = False
+            for frame in thread.frame_info:
+                clean = _sanitize_binary_frame(frame)
+                if clean is not frame:
+                    changed_thread = True
+                frames.append(clean)
+            if changed_thread:
+                thread = _remote_debugging.ThreadInfo(
+                    (thread.thread_id, thread.status, frames)
+                )
+                changed_interpreter = True
+            threads.append(thread)
+        if changed_interpreter:
+            interpreter = _remote_debugging.InterpreterInfo(
+                (interpreter.interpreter_id, threads)
+            )
+            changed_stack = True
+        result.append(interpreter)
+    return result if changed_stack else stack_frames
+
+
 def _async_stacks_for_binary(stack_frames):
     """Wrap async ``AwaitedInfo`` stacks so ``BinaryWriter`` accepts them.
 
@@ -127,10 +175,10 @@ def _async_stacks_for_binary(stack_frames):
     baseline and the folded file contain the same task-aware stacks (verified by
     replaying the binary through ``CollapsedStackCollector`` in tests).
     """
-    threads = [
-        _remote_debugging.ThreadInfo((thread_id, 0, frames))
-        for frames, thread_id, _leaf in iter_async_frames(stack_frames)
-    ]
+    threads = []
+    for frames, thread_id, _leaf in iter_async_frames(stack_frames):
+        clean_frames = [_sanitize_binary_frame(frame) for frame in frames]
+        threads.append(_remote_debugging.ThreadInfo((thread_id, 0, clean_frames)))
     if not threads:
         return []
     return [_remote_debugging.InterpreterInfo((0, threads))]
@@ -138,8 +186,6 @@ def _async_stacks_for_binary(stack_frames):
 
 class _TeeCollector:
     """Feed one sampling pass into both the folded and the binary collector."""
-
-    aggregating = True
 
     def __init__(
         self,
@@ -151,6 +197,13 @@ class _TeeCollector:
         self.folded = folded
         self.binary = binary
         self.async_aware = async_aware
+        # The stdlib sampler's RLE batching passes a list of timestamps to
+        # collect() only when the stack changes or the buffer fills. A chunked
+        # stream must not attribute samples from earlier seconds to the chunk
+        # that happens to be open when a long run of identical stacks flushes.
+        # Deliver each sample immediately for chunked runs; keep batching for
+        # single-file folded captures where only the total weight matters.
+        self.aggregating = not isinstance(folded, ChunkWriter)
         self.sample_interval_usec = folded.sample_interval_usec
         self.running = True
         self.intervals = 0
@@ -166,6 +219,8 @@ class _TeeCollector:
             binary_frames = _async_stacks_for_binary(stack_frames)
             if not binary_frames:
                 return
+        else:
+            binary_frames = _sanitize_binary_stacks(stack_frames)
         if timestamps_us:
             for timestamp_us in timestamps_us:
                 self.binary.collect(binary_frames, timestamp_us=timestamp_us)
@@ -474,15 +529,32 @@ class Sampler:
                 self._error = export_error
             if isinstance(folded, ChunkWriter):
                 self._chunks = folded.chunks
+                if folded.rotation_failures:
+                    print(
+                        f"pulse: warning: {folded.rotation_failures} chunk rotation "
+                        f"failure(s): {folded.last_rotation_error}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
 
-            self._result = self._build_result(tee, elapsed)
+            try:
+                self._result = self._build_result(tee, elapsed)
+            except Exception as exc:  # noqa: BLE001 - surface through stop(), never hang
+                if self._error is None:
+                    self._error = exc
         finally:
             self._ready.set()
 
     @staticmethod
     def _rotate_loop(writer: ChunkWriter, stop: threading.Event) -> None:
         while not stop.wait(0.1):
-            writer.rotate_if_due()
+            # The ticker is a daemon thread with no supervisor: an unhandled error
+            # would silently stop all future chunk writes, so catch and record.
+            try:
+                writer.rotate_if_due()
+            except Exception as exc:  # noqa: BLE001 - ticker must outlive any bad frame
+                with contextlib.suppress(Exception):
+                    writer.note_rotation_error(exc)
 
     def _cleanup_failed_start(self, binary: BinaryCollector | None) -> None:
         if binary is not None:
@@ -513,9 +585,14 @@ class Sampler:
         for path in folded_paths:
             if not path.exists():
                 continue
-            folded_bytes += path.stat().st_size
-            with path.open(encoding="utf-8", errors="surrogatepass") as handle:
-                folded_lines += sum(1 for line in handle if line.strip())
+            try:
+                folded_bytes += path.stat().st_size
+                # Count non-empty lines without decoding: counting stats must never
+                # fail on a corrupt/unusual folded byte, and binary iteration is cheap.
+                with path.open("rb") as handle:
+                    folded_lines += sum(1 for line in handle if line.strip())
+            except OSError:
+                continue
         return SamplerResult(
             pid=self.pid,
             mode=self.mode,

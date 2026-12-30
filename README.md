@@ -6,7 +6,7 @@ Attach to a running process by PID — no code changes, no restart — and see w
 goes across OS threads and asyncio tasks. Detects event-loop blockers, diffs two
 sessions, and streams a live flamegraph to a React dashboard.
 
-> Status: **Week 2 in progress** — Week 1 walking skeleton (T1.1–T1.11) complete;
+> Status: **Week 2 complete; Week 3 in progress** — Week 1 walking skeleton (T1.1–T1.11) complete;
 > T2.1 async-aware mode with pre-flight event-loop probe and automatic thread-mode
 > fallback complete (CLI, C5/C7 metadata, C4 WebSocket meta, dashboard badge);
 > T2.2 task tree rendering complete (`[task N]` bands grouped by OS thread, optional
@@ -20,11 +20,17 @@ sessions, and streams a live flamegraph to a React dashboard.
 > `blockers.jsonl`, server binary tailing, separate alert queue/history, C4 alerts,
 > dashboard toast/timeline and file+function flamegraph highlighting; live `/block`
 > -> WebSocket alert in 166-237 ms);
+> T2.6 overhead audit complete (`bench/overhead.py`, `bench/load.py`,
+> `docs/overhead.md`: real chaos target + `pulse stream` + separate load process,
+> pinned CPU isolation, 10-block randomized matrix, validity/retry/drift gates;
+> 1 kHz no-workers async-aware +0.54% pass, sampler-only +2.54% fail, blocker
+> incremental cost +66.5% reported separately; 100 Hz batch inconclusive on 2.286%
+> control drift; sampler/chunk hardening for surrogate frames and chunk rotation);
 > T3.1 snapshot store complete (durable `manifest.json` / `folded.txt` / `samples.bin`
 > per session, C5 manifest validation, rebuildable SQLite index, A/B labels, retention,
 > snapshot list/label/load/tree API; saved automatically after every completed
-> attach/stream). See `docs/spike-report.md`, `docs/contracts.md` and
-> `docs/decisions.md` for the evidence and frozen contracts.
+> attach/stream). See `docs/spike-report.md`, `docs/contracts.md`,
+> `docs/overhead.md` and `docs/decisions.md` for the evidence and frozen contracts.
 
 ---
 
@@ -130,6 +136,7 @@ the layer boundaries in `docs/contracts.md` (C0).
 - `docs/contracts.md` — the frozen data formats (read this first)
 - `docs/decisions.md` — architecture decision log (cite in the viva)
 - `docs/spike-report.md` — Week 0 evidence: every measured number and finding
+- `docs/overhead.md` — T2.6 overhead audit: protocol, calibration, results, caveats
 - `docs/agent.md` — sampler engine task list
 - `docs/dashboard.md` — dashboard task list
 - `docs/third-party.md` — licenses for vendored report assets
