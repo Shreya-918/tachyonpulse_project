@@ -35,6 +35,7 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    field_validator,
     model_validator,
 )
 
@@ -88,6 +89,14 @@ class SessionCreate(BaseModel):
     label: Label | None = None
     blocker: bool = False
     blocker_threshold_ms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    load: str | None = None
+
+    @field_validator("load")
+    @classmethod
+    def _check_load_label(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("load must be null or a non-empty string")
+        return value
 
     @model_validator(mode="after")
     def _check_target_and_mode(self) -> Self:
@@ -255,6 +264,8 @@ class SessionManager:
             command += ["--async-aware", "--async-mode", request.async_mode]
         if request.label is not None:
             command += ["--label", request.label]
+        if request.load is not None:
+            command += ["--load", request.load]
         if request.blocker:
             command += ["--blocker"]
             if request.blocker_threshold_ms is not None:

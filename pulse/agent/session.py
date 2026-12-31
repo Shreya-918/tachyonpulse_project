@@ -80,6 +80,7 @@ class Session:
     fallback: bool = False
     blocker: bool = False
     blocker_threshold_ms: float | None = None
+    load_label: str | None = None
 
     # ---- paths (C1) -------------------------------------------------------
     @property
@@ -120,6 +121,7 @@ class Session:
         now: datetime | None = None,
         blocker: bool = False,
         blocker_threshold_ms: float | None = None,
+        load: str | None = None,
     ) -> Session:
         """Create ``<out_root>/s_<utc>_<pid>/`` and write the C5 manifest."""
         if pid <= 0:
@@ -147,6 +149,8 @@ class Session:
         else:
             # Blocker detection is opt-in; without it there is no threshold to record.
             blocker_threshold_ms = None
+        if load is not None and (not isinstance(load, str) or not load.strip()):
+            raise ValueError("load must be None or a non-empty string")
         if async_aware:
             if async_mode not in ASYNC_MODES:
                 raise ValueError(f"async_mode must be one of {ASYNC_MODES}")
@@ -180,6 +184,7 @@ class Session:
             root=root,
             blocker=blocker,
             blocker_threshold_ms=blocker_threshold_ms,
+            load_label=load,
         )
         # C1: blockers.jsonl always exists (empty until an event is appended), so the
         # server can tail it safely from offset 0 for every session.
@@ -208,6 +213,7 @@ class Session:
             "fallback": self.fallback,
             "blocker": self.blocker,
             "blocker_threshold_ms": self.blocker_threshold_ms,
+            "load": self.load_label,
             "total_samples": self.total_samples,
             "folded": _display_path(self.folded_path(1)),
             "binary": _display_path(self.binary_path),
@@ -255,6 +261,7 @@ class Session:
             fallback=bool(data.get("fallback", False)),
             blocker=bool(data.get("blocker", False)),
             blocker_threshold_ms=data.get("blocker_threshold_ms"),
+            load_label=data.get("load"),
         )
 
     def finish(

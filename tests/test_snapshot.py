@@ -183,13 +183,18 @@ def test_snapshot_manifest_validation_accepts_additive_fields() -> None:
     assert normalized["blocker"] is False
     assert normalized["status"] == "created"
 
+    assert normalized["load"] is None
+    loaded = validate_c5_manifest({**fixture, "load": "fast"})
+    assert loaded["load"] == "fast"
+
     legacy = {key: value for key, value in fixture.items()}
-    for optional in ("fallback", "blocker", "blocker_threshold_ms"):
+    for optional in ("fallback", "blocker", "blocker_threshold_ms", "load"):
         legacy.pop(optional)
     validated = validate_c5_manifest(legacy)
     assert validated["fallback"] is False
     assert validated["blocker"] is False
     assert validated["blocker_threshold_ms"] is None
+    assert validated["load"] is None
 
 
 @pytest.mark.parametrize(
@@ -205,6 +210,8 @@ def test_snapshot_manifest_validation_accepts_additive_fields() -> None:
         (lambda m: m.update(async_aware=True, fallback=True), "fallback"),
         (lambda m: m.update(blocker=True, blocker_threshold_ms=None), "threshold"),
         (lambda m: m.update(blocker=False, blocker_threshold_ms=20), "threshold"),
+        (lambda m: m.update(load="   "), "load"),
+        (lambda m: m.update(load=123), "load"),
         (lambda m: m.update(total_samples=-1), "total_samples"),
         (lambda m: m.update(folded=""), "folded"),
         (lambda m: m.update(folded_total=-1), "folded_total"),
@@ -418,7 +425,19 @@ def test_cli_attach_saves_snapshot_artifacts_on_every_complete_session(tmp_path)
             raise AssertionError("chaos app did not become healthy")
 
         code = main(
-            ["attach", "--port", str(port), "-d", "1", "--rate", "250", "--out", str(tmp_path)]
+            [
+                "attach",
+                "--port",
+                str(port),
+                "-d",
+                "1",
+                "--rate",
+                "250",
+                "--load",
+                "fast",
+                "--out",
+                str(tmp_path),
+            ]
         )
         assert code == 0
         run_dir = next(entry for entry in tmp_path.iterdir() if entry.is_dir())
@@ -430,6 +449,7 @@ def test_cli_attach_saves_snapshot_artifacts_on_every_complete_session(tmp_path)
         assert manifest["folded"] == "folded.txt"
         assert manifest["binary"] == "samples.bin"
         assert manifest["source_session"] == run_dir.name
+        assert manifest["load"] == source["load"] == "fast"
         loaded = load_snapshot(run_dir, verify=True)
         assert manifest["folded_total"] == loaded.folded_total() >= source["total_samples"]
         assert loaded.folded_total() > 0

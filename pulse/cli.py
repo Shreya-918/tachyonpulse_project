@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import math
 import sys
 from typing import Any
@@ -29,6 +30,25 @@ def _positive_ms(text: str) -> float:
     if not math.isfinite(value) or value <= 0:
         raise argparse.ArgumentTypeError(f"must be > 0, got {text!r}")
     return value
+
+
+def _non_negative_number(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"must be a number, got {text!r}") from exc
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {text!r}")
+    return value
+
+
+def _add_load_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--load",
+        default=None,
+        metavar="LABEL",
+        help="workload label recorded in C5; pulse diff requires equal labels",
+    )
 
 
 def _add_blocker_arguments(parser: argparse.ArgumentParser) -> None:
@@ -78,6 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="which tasks to include with --async-aware",
     )
     attach.add_argument("--label", choices=("A", "B"), default=None, help="diff label A/B")
+    _add_load_argument(attach)
     _add_blocker_arguments(attach)
     attach.add_argument(
         "--out", default=None, help="parent directory for the run (default: runs)"
@@ -114,6 +135,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="which tasks to include with --async-aware",
     )
     stream.add_argument("--label", choices=("A", "B"), default=None, help="diff label A/B")
+    _add_load_argument(stream)
     _add_blocker_arguments(stream)
     stream.add_argument("--out", default="runs", help="parent directory for the run")
 
@@ -122,9 +144,33 @@ def build_parser() -> argparse.ArgumentParser:
     dump.add_argument("--async-aware", action="store_true")
     dump.add_argument("--out", default=None)
 
-    diff = sub.add_parser("diff", help="diff two recorded sessions")
-    diff.add_argument("--baseline", required=True, help="earlier session directory")
-    diff.add_argument("--current", required=True, help="later session directory")
+    diff = sub.add_parser("diff", help="diff two thread-mode snapshots by self-sample share")
+    diff.add_argument("--baseline", required=True, help="earlier snapshot directory")
+    diff.add_argument("--current", required=True, help="later snapshot directory")
+    diff.add_argument(
+        "--noise-floor",
+        type=_non_negative_number,
+        default=None,
+        metavar="SHARE",
+        help="absolute self-share delta below which changes are noise (0.01 = 1 pp)",
+    )
+    diff.add_argument(
+        "--aa-baseline",
+        default=None,
+        metavar="DIR",
+        help="first separate A/A snapshot used to calibrate the noise floor",
+    )
+    diff.add_argument(
+        "--aa-current",
+        default=None,
+        metavar="DIR",
+        help="second separate A/A snapshot used to calibrate the noise floor",
+    )
+    diff.add_argument(
+        "--json",
+        action="store_true",
+        help="print the full diff result as JSON instead of a table",
+    )
 
     serve = sub.add_parser("serve", help="run the dashboard backend")
     serve.add_argument("--host", default="127.0.0.1")
@@ -261,6 +307,7 @@ def _attach(args: argparse.Namespace) -> int:
             out_root=args.out,
             blocker=bool(args.blocker),
             blocker_threshold_ms=args.blocker_threshold_ms if args.blocker else None,
+            load=args.load,
         )
     except (SessionError, ValueError) as exc:
         print(f"pulse attach: {exc}", file=sys.stderr)
@@ -332,6 +379,7 @@ def _stream(args: argparse.Namespace) -> int:
             out_root=args.out,
             blocker=bool(args.blocker),
             blocker_threshold_ms=args.blocker_threshold_ms if args.blocker else None,
+            load=args.load,
         )
     except (SessionError, ValueError) as exc:
         print(f"pulse stream: {exc}", file=sys.stderr)
@@ -381,11 +429,123 @@ def _stream(args: argparse.Namespace) -> int:
         _stop_blocker_pipeline(blocker_runtime, "pulse stream")
 
 
+def _format_pct(value: float) -> str:
+    return f"{value * 100:.2f}%"
+
+
+def _format_delta(value: float) -> str:
+    return f"{value * 100:+.2f} pp"
+
+
+def _format_rows(rows: list[Any]) -> str:
+    headers = ["#", "function", "line", "baseline", "current", "delta", "file"]
+    table: list[list[str]] = []
+    for index, row in enumerate(rows, start=1):
+        table.append(
+            [
+                str(index),
+                row.function,
+                "-" if row.line is None else str(row.line),
+                _format_pct(row.baseline_share),
+                _format_pct(row.current_share),
+                _format_delta(row.delta_share),
+                row.file,
+            ]
+        )
+    widths = [
+        max(len(headers[col]), *(len(line[col]) for line in table))
+        for col in range(len(headers))
+    ]
+    output = [
+        "  ".join(headers[col].ljust(widths[col]) for col in range(len(headers))).rstrip()
+    ]
+    output.append("  ".join("-" * widths[col] for col in range(len(headers))))
+    for line in table:
+        output.append(
+            "  ".join(line[col].ljust(widths[col]) for col in range(len(headers))).rstrip()
+        )
+    return "\n".join(output)
+
+
+def _format_diff(result: Any) -> str:
+    baseline = result.baseline
+    current = result.current
+    lines = [
+        (
+            f"baseline  {baseline['id']}  {baseline['mode']} {baseline['rate_hz']} Hz  "
+            f"load={baseline['load']}  {baseline['self_samples']} self samples"
+        ),
+        (
+            f"current   {current['id']}  {current['mode']} {current['rate_hz']} Hz  "
+            f"load={current['load']}  {current['self_samples']} self samples"
+        ),
+        (
+            f"noise     {result.noise_floor:.6f} "
+            f"({result.noise_floor * 100:.2f} pp; {result.noise_floor_source})"
+        ),
+        "",
+    ]
+    if result.regressions:
+        lines.append("Regressions (delta > noise floor):")
+        lines.append(_format_rows(result.regressions))
+    else:
+        lines.append("Regressions: none above noise floor")
+    if result.improvements:
+        lines.append("")
+        lines.append("Improvements (delta < -noise floor):")
+        lines.append(_format_rows(result.improvements))
+    return "\n".join(lines)
+
+
+def _diff(args: argparse.Namespace) -> int:
+    from pulse.engine.diff import DiffError, calibrate_noise_floor, diff_snapshots
+
+    try:
+        aa_baseline = getattr(args, "aa_baseline", None)
+        aa_current = getattr(args, "aa_current", None)
+        if (aa_baseline is None) != (aa_current is None):
+            raise DiffError(
+                "--aa-baseline and --aa-current must be provided together"
+            )
+        if aa_baseline is not None and args.noise_floor is not None:
+            raise DiffError(
+                "use either --noise-floor or --aa-baseline/--aa-current, not both"
+            )
+        if aa_baseline is not None:
+            calibration = calibrate_noise_floor(
+                aa_baseline,
+                aa_current,
+                reference=(args.baseline, args.current),
+            )
+            result = diff_snapshots(
+                args.baseline,
+                args.current,
+                noise_floor=calibration.threshold,
+                noise_floor_source=f"A/A {calibration.baseline_id} vs {calibration.current_id}",
+            )
+        else:
+            result = diff_snapshots(
+                args.baseline, args.current, noise_floor=args.noise_floor
+            )
+    except DiffError as exc:
+        print(f"pulse diff: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2))
+    else:
+        print(_format_diff(result))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     if args.command == "attach":
         return _attach(args)
+
+    if args.command == "diff":
+        return _diff(args)
 
     if args.command == "stream":
         return _stream(args)

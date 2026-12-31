@@ -47,6 +47,7 @@ def test_create_writes_c1_layout_and_c5_manifest(tmp_path) -> None:
     assert manifest["fallback"] is False
     assert manifest["blocker"] is False
     assert manifest["blocker_threshold_ms"] is None
+    assert manifest["load"] is None
     assert manifest["total_samples"] == 0
     assert (session.root / "blockers.jsonl").is_file()
     assert (session.root / "blockers.jsonl").read_bytes() == b""
@@ -97,6 +98,9 @@ def test_duplicate_session_is_refused(tmp_path) -> None:
         {"blocker": True, "blocker_threshold_ms": float("nan")},
         {"blocker": True, "blocker_threshold_ms": True},
         {"blocker": "yes"},
+        {"load": ""},
+        {"load": "   "},
+        {"load": 123},
     ],
 )
 def test_invalid_inputs_raise_value_error(tmp_path, kwargs) -> None:
@@ -119,6 +123,14 @@ def test_load_round_trips_the_manifest(tmp_path) -> None:
     assert loaded.root == session.root
     assert loaded.blocker is False
     assert loaded.blocker_threshold_ms is None
+    assert loaded.load_label is None
+
+
+def test_load_label_round_trips_the_manifest(tmp_path) -> None:
+    session = make(tmp_path, load="fast")
+    manifest = json.loads((session.root / "session.json").read_text(encoding="utf-8"))
+    assert manifest["load"] == "fast"
+    assert Session.load(session.root).load_label == "fast"
 
 
 def test_blocker_opt_in_is_recorded_in_manifest(tmp_path) -> None:

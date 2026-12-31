@@ -95,6 +95,16 @@ Rules:
 - Children sorted by `value` descending.
 - The root's `value` must equal the sum of all stack counts in the source data.
 - Optional per-node field `delta` (integer, signed) is allowed **only** in diff trees.
+- Diff trees (T3.2, `pulse diff`) keep the same `name`, `value`, `children` shape and
+  add these optional fields to every node: `baseline` and `current` (fractions of that
+  capture's total self samples whose stack includes the node), `delta` (integer sample
+  count change, `current_value - baseline_value`), `delta_share` (`current - baseline`
+  share), and `line` (representative source line, integer or `null`; informational
+  only and never part of node identity). The root `value` is the current capture's total
+  self samples; its `baseline`/`current` shares are both `1.0` and `delta_share` is
+  `0.0`. Node names in diff trees are `<full source path>:<function>` matched on full
+  path + function only (ignoring line numbers, thread ids and task numbers). Normal
+  flamegraph trees omit these diff-only fields; see `fixtures/contracts/diff_tree.json`.
 - No other required fields; extra fields must be ignored by consumers.
 - Presentation normalization (T2.2): `pulse.server` replaces synthetic
   `<task>:Task-N:<offset>` names with `[task N]` bands (multi-parent names keep their
@@ -167,6 +177,7 @@ badge; it is true when the session manifest or any current chunk (C7) reports fa
   "fallback": false,
   "blocker": true,
   "blocker_threshold_ms": 20.0,
+  "load": "fast",
   "total_samples": 10000,
   "folded": "runs/s_20261211T101500_20968/chunks/000001.folded",
   "binary": "runs/s_20261211T101500_20968/samples.bin",
@@ -186,6 +197,12 @@ running event loop, so the capture ran in thread sampling mode (`async_aware` is
 recording whether blocker detection was injected for the capture and the threshold in
 milliseconds. Consumers treat a missing `blocker` as false. The dashboard shows a
 "blocker detection on" badge when it is true.
+
+`load` (non-empty string or `null`) is an additive workload label recorded by
+`pulse attach --load` / `pulse stream --load` (or the server create-session API).
+Consumers treat a missing `load` as `null`. `pulse diff` requires both captures to have
+the same `load` label, so captures taken under different workloads are rejected as
+non-comparable; the snapshot manifest preserves it unchanged.
 
 ---
 

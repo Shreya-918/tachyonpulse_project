@@ -81,6 +81,9 @@ def test_c5_session_manifest() -> None:
         isinstance(manifest["blocker_threshold_ms"], (int, float))
         and manifest["blocker_threshold_ms"] > 0
     )
+    assert manifest["load"] is None or (
+        isinstance(manifest["load"], str) and manifest["load"].strip()
+    )
 
     run_dir = f"runs/{manifest['id']}"
     assert manifest["folded"].startswith(f"{run_dir}/chunks/")
@@ -132,11 +135,50 @@ def check_c3_node(node: dict) -> None:
         check_c3_node(child)
 
 
+def check_c3_diff_fields(node: dict) -> None:
+    for field in ("baseline", "current", "delta_share"):
+        assert isinstance(node[field], (int, float)) and not isinstance(node[field], bool)
+    assert 0.0 <= node["baseline"] <= 1.0
+    assert 0.0 <= node["current"] <= 1.0
+    assert isinstance(node["delta"], int) and not isinstance(node["delta"], bool)
+    if "line" in node:
+        assert node["line"] is None or (
+            isinstance(node["line"], int) and not isinstance(node["line"], bool) and node["line"] > 0
+        )
+
+
+def check_c3_diff_node(node: dict, *, root: bool = False) -> None:
+    required = {"name", "value", "children", "baseline", "current", "delta", "delta_share"}
+    assert required <= set(node)
+    assert set(node) <= required | {"line"}
+    assert isinstance(node["name"], str) and node["name"]
+    assert isinstance(node["value"], int) and node["value"] >= 0
+    assert isinstance(node["children"], list)
+    check_c3_diff_fields(node)
+    if root:
+        assert "line" not in node
+        assert node["baseline"] == 1.0 and node["current"] == 1.0
+        assert node["delta_share"] == 0.0
+    values = [child["value"] for child in node["children"]]
+    assert values == sorted(values, reverse=True), f"{node['name']} children not sorted"
+    for child in node["children"]:
+        check_c3_diff_node(child)
+
+
 def test_c3_tree_fixture() -> None:
     tree = load("tree.json")
     check_c3_node(tree)
     assert tree["name"] == "root"
     assert tree["value"] == 4063
+
+
+def test_c3_diff_tree_fixture() -> None:
+    tree = load("diff_tree.json")
+    check_c3_diff_node(tree, root=True)
+    assert tree["value"] == 120
+    assert tree["delta"] == 20
+    assert tree["children"][0]["name"] == r"C:\work\app.py:hot"
+    assert tree["children"][0]["line"] == 12
 
 
 def test_tree_fixture_is_rederivable_from_folded() -> None:

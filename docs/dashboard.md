@@ -86,3 +86,27 @@ server every 2 s instead of streaming raw samples.
   retention pruning and index rebuild; external copy/delete/forget; HTTP list/filter/
   label/get/tree/404 and snapshot creation; live chaos `pulse attach` saves verifiable
   snapshot artifacts.
+
+## T3.2 verification (2026-12-31)
+
+- `pulse/engine/diff.py`: `diff_snapshots` replays both `samples.bin` files through the
+  stdlib `BinaryReader` (weighting batched timestamps), matches frames by full path +
+  function only, and compares `self / total_self` shares. `calibrate_noise_floor`
+  requires two distinct real captures with equal non-empty `git_sha` and comparable
+  settings/load (and rejects copies with identical binary bytes); diffing one snapshot
+  against itself only proves zero arithmetic deltas. Default floor is the real measured
+  A/A value `0.03339601475923533` (see ADR-015), overridable with `--noise-floor` or
+  `--aa-baseline`/`--aa-current`.
+- Comparability rejects differing mode, rate, async/fallback setting, Python version,
+  load label or blocker settings, and also checks the binary header against the
+  manifest; async-aware captures are rejected (manifest flag plus `<task>`/awaited
+  stacks in the binary). C3 diff trees add optional `baseline`/`current`/`delta`/
+  `delta_share`/`line` per node; C5 adds optional `load`, propagated through
+  `attach`/`stream --load`, session/snapshot manifests and server create-session.
+- Live tests: two real normal chaos captures calibrate the A/A floor and yield zero
+  regressions at that threshold; a real normal vs `--variant slow` pair ranks
+  `targets/chaos_app/app.py:_slow_hotspot` first in both `functions` and `regressions`
+  (delta share > 0.5, line reported); inserting a blank line into a live hot-loop target
+  shifts its line number (6 -> 7) and produces zero regression/share delta. Other tests
+  cover share arithmetic, test tree shape/fixture, CLI JSON/table output, bad
+  calibration flags, invalid noise floors and missing snapshots.

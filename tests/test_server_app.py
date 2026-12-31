@@ -298,6 +298,12 @@ def test_command_for_adds_blocker_flags_only_when_opted_in(tmp_path) -> None:
     assert "--blocker" in defaulted
     assert "--blocker-threshold-ms" not in defaulted
 
+    loaded = manager._command_for(SessionCreate(pid=123, load="fast"))
+    assert loaded[-2:] == ["--load", "fast"]
+    assert "--load" not in plain
+    with pytest.raises(ValueError):
+        SessionCreate(pid=123, load="   ")
+
 
 def test_post_unknown_target_returns_400_without_creating_session(tmp_path) -> None:
     port = free_port()

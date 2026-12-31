@@ -11,6 +11,7 @@
   "fallback": false,
   "blocker": false,
   "blocker_threshold_ms": null,
+  "load": null,
   "total_samples": 10000,
   "folded": "runs/s_20261215T090000_20968/chunks/000001.folded",
   "binary": "runs/s_20261215T090000_20968/samples.bin",

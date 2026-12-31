@@ -24,10 +24,11 @@ not profiler output — every layer must accept them. Guarded by
 
 | File | Contract | Notes |
 |---|---|---|
-| `session.json` | C5 manifest | valid run id, `async_aware` is a bool, `async_mode` is a string |
+| `session.json` | C5 manifest | valid run id, `async_aware` is a bool, `async_mode` is a string, optional `load` label |
 | `chunk.json` | C7 chunk metadata | `seq` matches a `000001.folded` chunk, `fallback` is a bool |
 | `blockers.jsonl` | C6 events | two events; the last `await_chain` entry equals `coro` |
 | `tree.json` | C3 tree | **generated** from `folded/tiny_uvicorn.folded`, root = 4063 |
+| `diff_tree.json` | C3 diff tree | shape example with the additive T3.2 `baseline`/`current`/`delta_share`/`line` fields |
 
 Do not hand-edit `tree.json`: the contract test re-derives it from the folded fixture
 with `spikes/_fold_reference.py` and compares bytes.

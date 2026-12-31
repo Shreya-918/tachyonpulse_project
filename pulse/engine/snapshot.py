@@ -79,9 +79,9 @@ def _is_number(value: object) -> bool:
 def validate_c5_manifest(raw: object) -> dict[str, Any]:
     """Validate a C5 manifest and return a normalized copy.
 
-    Additive fields (``fallback``, ``blocker``, ``blocker_threshold_ms``, ``status``)
-    may be absent and default to their documented values. Unknown keys are preserved so
-    consumers keep honouring the contract's additive-fields rule.
+    Additive fields (``fallback``, ``blocker``, ``blocker_threshold_ms``, ``load``,
+    ``status``) may be absent and default to their documented values. Unknown keys are
+    preserved so consumers keep honouring the contract's additive-fields rule.
     """
     if not isinstance(raw, dict):
         raise ManifestError("manifest must be a JSON object")
@@ -94,6 +94,7 @@ def validate_c5_manifest(raw: object) -> dict[str, Any]:
     data.setdefault("fallback", False)
     data.setdefault("blocker", False)
     data.setdefault("blocker_threshold_ms", None)
+    data.setdefault("load", None)
     data.setdefault("status", "created")
 
     session_id = data["id"]
@@ -144,6 +145,12 @@ def validate_c5_manifest(raw: object) -> dict[str, Any]:
             raise ManifestError("blocker_threshold_ms must be a positive finite number")
     elif threshold is not None:
         raise ManifestError("blocker_threshold_ms must be null when blocker is false")
+
+    load = data["load"]
+    if load is not None and (
+        not isinstance(load, str) or not load.strip()
+    ):
+        raise ManifestError("load must be null or a non-empty string")
 
     if not _is_int(data["total_samples"]) or data["total_samples"] < 0:
         raise ManifestError("total_samples must be a non-negative integer")

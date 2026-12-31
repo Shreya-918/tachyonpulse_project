@@ -29,7 +29,12 @@ sessions, and streams a live flamegraph to a React dashboard.
 > T3.1 snapshot store complete (durable `manifest.json` / `folded.txt` / `samples.bin`
 > per session, C5 manifest validation, rebuildable SQLite index, A/B labels, retention,
 > snapshot list/label/load/tree API; saved automatically after every completed
-> attach/stream). See `docs/spike-report.md`, `docs/contracts.md`,
+> attach/stream);
+> T3.2 Python diff engine complete (`pulse diff`: share-based self-sample comparison on
+> full path + function, line shown for information only, A/A noise-floor calibration
+> with measured default, comparability/async rejection, C3 diff-tree fields and C5
+> optional `load` label; blank-line shift is not a regression, `--variant slow` ranks
+> `_slow_hotspot` first). See `docs/spike-report.md`, `docs/contracts.md`,
 > `docs/overhead.md` and `docs/decisions.md` for the evidence and frozen contracts.
 
 ---
@@ -47,6 +52,7 @@ sessions, and streams a live flamegraph to a React dashboard.
 | Blocker C6 pipeline, C4 WebSocket alerts, dashboard toast/timeline + frame highlight | `pulse/agent/blockers.py`, `pulse/server/alerts.py`, `pulse/ui/` (T2.5) |
 | Folded stacks, trees, snapshots, diff engine | `pulse/engine/` |
 | Durable snapshot store, SQLite index, A/B labels, retention | `pulse/engine/snapshot.py`, `pulse/server/store.py` (T3.1) |
+| Share-based diff on full paths with A/A noise floor, comparability checks | `pulse/engine/diff.py`, `pulse diff` (T3.2) |
 | Rust accelerator for fold/tree/diff | `rust/pulse_fold/` |
 | FastAPI + WebSocket backend, hung-process watcher | `pulse/server/` |
 | React + d3-flame-graph dashboard | `pulse/ui/` |
@@ -102,6 +108,16 @@ Live dashboard with opt-in blocker alerts:
 python -m pulse serve --port 8050        # terminal 1
 cd pulse/ui; npm install; npm run dev    # terminal 2 -> http://127.0.0.1:5173
 python -m pulse stream --port 8000 --blocker --blocker-threshold-ms 20  # terminal 3
+```
+
+Diff two thread-mode snapshots (same build/load for A/A calibration; use equal `--load`
+labels for comparable captures):
+
+```powershell
+python -m pulse attach --port 8000 --label A --load fast -d 5
+python -m pulse diff --baseline runs/<A-session> --current runs/<B-session>
+python -m pulse diff --baseline runs/<A-session> --current runs/<B-session> `
+  --aa-baseline runs/<AA-1> --aa-current runs/<AA-2> --json
 ```
 
 CI (`.github/workflows/ci.yml`) runs ruff, pytest, the smoke test, dashboard tests/build,

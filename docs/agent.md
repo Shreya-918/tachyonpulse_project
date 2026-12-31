@@ -43,7 +43,11 @@ Record each result in `docs/spike-report.md`.
 
 ## Week 3
 
-T3.4 Rust `pulse_fold` · T3.5 benchmark + Python fallback · `pulse dump`
+| ID | Task | Output |
+|---|---|---|
+| T3.1 | snapshot store | `pulse/engine/snapshot.py`, `pulse/server/store.py`: `manifest.json`/`folded.txt`/`samples.bin`, C5 validation, rebuildable SQLite index, A/B labels, retention, snapshot API |
+| T3.2 | Python diff engine | `pulse/engine/diff.py`, `pulse diff`: share-based self-sample diff on full path + function, A/A noise-floor calibration, comparability/async rejection, additive C3 diff-tree and C5 `--load` fields |
+| T3.4 | Rust `pulse_fold` | benchmark + Python fallback, `pulse dump` |
 
 ## Week 4
 

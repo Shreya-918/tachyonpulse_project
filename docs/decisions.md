@@ -212,3 +212,43 @@ rotation failures are counted and retried three times before dropping a poisoned
 without advancing the chunk sequence number; the chunked `_TeeCollector` disables the
 stdlib RLE batching
 so timestamps from earlier seconds are not attributed to the currently open chunk.
+
+**ADR-015 - Diff by self-sample share on full paths, with an A/A noise floor.**
+Decision: `pulse/engine/diff.py` replays both snapshots' `samples.bin` through the
+stdlib `BinaryReader` (not folded text, whose keys use basenames) and matches frames by
+`(full source path, function)` only; line numbers, thread ids and task ids are never
+part of the key. A thread leaf frame contributes one self sample per timestamp weight
+(RLE batches are weighted by `len(timestamps_us)`), and functions are compared by their
+share of each capture's total self samples (`self / total_self`) so a longer capture
+does not look like a regression. The table carries a representative line number for
+information only; diff trees keep the C3 shape and add optional `baseline`/`current`
+shares, `delta`, `delta_share` and `line` fields plus C5's optional `load` label.
+The noise floor is an absolute share delta (fractions, not percent). `pulse diff`
+accepts `--noise-floor` or `--aa-baseline`/`--aa-current`; the latter calibrates the
+threshold from two separate captures of the same non-empty `git_sha` and the same
+comparable settings/load (and comparable to the pair being diffed), rejecting the same
+snapshot path, same id or identical binary bytes. Self-diffing one snapshot is only an
+arithmetic check (all deltas zero); it is never accepted as noise calibration. The
+default floor is the real measured value `0.03339601475923533`: two separate 3 s,
+500 Hz `wall`, `--load fast`, `--no-workers` captures of the same build (`bb0a9d2`) on
+this Windows/Python 3.15.2 host, 1096 vs 1181 total self samples, 52 functions, largest
+share delta `C:\Python315\Lib\asyncio\windows_events.py:IocpProactor.send`. The
+default is deliberately conservative and host/load-specific; recalibrate on another
+environment with `--aa-*` or override with `--noise-floor`. Captures are rejected as
+non-comparable when mode, rate, async setting (including fallback), Python version,
+load label or blocker settings differ in the manifest or when binary metadata disagrees
+with the manifest. Only thread captures are supported: async-aware manifests and
+binaries containing `<task>` markers or async awaited stacks are rejected with a clear
+`UnsupportedCaptureError`.
+Why: raw sample counts reward longer captures; folded keys lose directory paths and
+include lines/threads; sampling noise makes uncalibrated single-capture self-diffs
+meaningless. Shares make sessions of different durations comparable, full paths stop
+same-basename collisions, and an explicit A/A calibration separates sampling noise from
+a real slowdown.
+Verified (T3.2): live chaos normal A/A captures calibrate the floor and produce zero
+regressions/improvements at that threshold; live normal vs `--variant slow` captures
+rank `targets/chaos_app/app.py:_slow_hotspot` first (delta > 0.5); inserting a blank
+line into a hot-loop target shifts the matched function's line (6 -> 7) with zero share
+delta and no regression; non-comparable manifests/binary metadata, async captures and
+self-diff calibration are rejected; tests pin share arithmetic, full-path matching, C3
+diff-tree fields and the C5 `load` label.
