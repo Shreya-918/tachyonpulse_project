@@ -252,3 +252,33 @@ line into a hot-loop target shifts the matched function's line (6 -> 7) with zer
 delta and no regression; non-comparable manifests/binary metadata, async captures and
 self-diff calibration are rejected; tests pin share arithmetic, full-path matching, C3
 diff-tree fields and the C5 `load` label.
+
+**ADR-016 - Diff UI classifies from backend self-share fields, highlights all call paths, and keeps view state in the hash.**
+Decision: `GET /api/diff?a=..&b=..` serves the engine diff result directly and maps
+missing snapshots to 404 and non-comparable/async captures to 422 (no 400). Diff tree
+nodes carry backend-computed inclusive width (`baseline`, `current`, `delta`,
+`delta_share`) separately from self-share classification (`self_baseline`,
+`self_current`, `self_delta_share`, `kind`, where `abs(self_delta_share) > noise_floor`
+strictly). Function rows add `presence` (`present`/`removed`/`added`) and the payload
+adds `unchanged`; removed functions stay in the table/tree with zero current width.
+The React Diff view never reclassifies: colour and table sections come from backend
+`kind`/self fields, with neutral grey for within-floor rows, and the reaction shows the
+backend noise floor. Table sorting is presentation only (regressions largest self-share
+increase first, improvements largest decrease first, removed/unchanged rows retained).
+All diff view state lives in `#diff?a=<baseline>&b=<target>&focus=<file:function>`;
+pasting the URL reproduces both snapshots and the highlighted function, and switching
+snapshots clears focus. Row/frame clicks highlight every frame whose exact name matches
+across all call paths (not one path); a removed row (or any frame with zero current
+width) shows "Not present in current capture" rather than highlighting a ghost frame.
+Diff fetches use a monotonically increasing request token plus `AbortController` so a
+late older response can never overwrite a newer selection.
+Why: colouring from inclusive node deltas would mark ancestor frames red/blue whenever a
+child changed; using backend self-share classification keeps the diff honest. Highlighting
+all paths answers "where else does this function appear?" — a single-path zoom hides the
+other matches, so it is deliberately not used. Hash state keeps the view shareable
+without a server-side session and survives reloads; stale-response guarding is required
+because snapshot changes are rapid.
+Verified (T3.3): engine/endpoint tests cover self-diff, 404/422, removed functions
+(including within-floor unchanged rows), C3 fixture; UI tests cover regressions/improvements
+sorting, noise neutrality, removed rows, multi-path highlight, pasted URL restore,
+copy link, self-diff, 404 state and stale-request race.

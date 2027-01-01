@@ -110,3 +110,33 @@ server every 2 s instead of streaming raw samples.
   shifts its line number (6 -> 7) and produces zero regression/share delta. Other tests
   cover share arithmetic, test tree shape/fixture, CLI JSON/table output, bad
   calibration flags, invalid noise floors and missing snapshots.
+
+## T3.3 verification (2027-01-01)
+
+- Backend: `GET /api/diff?a=..&b=..` wraps `diff_snapshots`; C3 diff nodes add
+  backend-computed `self_baseline`/`self_current`/`self_delta_share`/`kind` alongside
+  inclusive `baseline`/`current`/`delta`/`delta_share`/`line`. `FunctionDelta` adds
+  `presence` (`present`/`removed`/`added`) and the diff payload adds `unchanged`. Removed
+  functions stay in the table (including when within the noise floor) and tree with
+  width 0. Error mapping is consistent: missing/invalid snapshot **404**, non-comparable
+  or async captures **422**, store failure 500, missing params 422.
+- UI (`pulse/ui`): Live/Diff tabs with hash state `#diff?a=..&b=..&focus=<file:function>`
+  (URL-encoded) that reproduces baseline, target and the highlighted function on paste;
+  baseline/target selectors reload both flamegraph and table; copy-URL button writes the
+  shareable link. Diff flamegraph colours only from backend `kind`/self-share delta with
+  the backend noise floor (strictly outside floor red/blue, within floor neutral grey)
+  and labels inclusive width separately from self-share delta in tooltips/legend/table.
+  Table sections: regressions sorted by largest self-share increase, improvements by
+  largest self-share decrease, unchanged/within-floor rows kept (removed rows badged and
+  present). Clicking a row highlights every exact matching frame across all call paths
+  (not a single path); a removed/no-current-node row shows a clear "Not present in
+  current capture" state instead of highlighting a zero-width ghost. Switching snapshots
+  clears stale focus and guards against stale request races with a request sequence and
+  `AbortController`. Table click multi-path highlight intentionally supersedes the
+  master-plan single-path zoom wording per the T3.3 requirement refinement.
+- Tests: `tests/test_diff.py` covers endpoint success, self-diff zero deltas/neutral/no
+  regressions, 404 missing id, 422 non-comparable/async, removed functions including
+  within-floor unchanged; contract fixture `diff_tree.json` includes the additive node
+  fields. UI `DiffApp.test.jsx` covers selectors/sorting/noise neutrality/removed rows,
+  multi-path highlight, 404 state from a pasted URL, stale-request race, self-diff, URL
+  restore and share copy; helper tests pin formatting/partitioning/URL encoding.

@@ -3,7 +3,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchSessions, streamUrl } from "./api/client.js";
 import AlertTimeline from "./components/AlertTimeline.jsx";
 import AlertToast from "./components/AlertToast.jsx";
+import DiffView from "./components/DiffView.jsx";
 import FlameGraph from "./components/FlameGraph.jsx";
+import Message from "./components/Message.jsx";
 import SessionPicker from "./components/SessionPicker.jsx";
 import StatsBar from "./components/StatsBar.jsx";
 import { useFlamegraphSocket } from "./hooks/useFlamegraphSocket.js";
@@ -12,6 +14,7 @@ import {
   containsTaskBand,
   taskIdFromName,
 } from "./lib/taskTree.js";
+import { buildDiffHash, parseHash } from "./lib/urlState.js";
 
 function isRenderableTree(tree) {
   if (!tree || typeof tree !== "object") {
@@ -20,15 +23,6 @@ function isRenderableTree(tree) {
   const value = typeof tree.value === "number" ? tree.value : 0;
   const children = Array.isArray(tree.children) ? tree.children : [];
   return value > 0 || children.length > 0;
-}
-
-function Message({ title, detail, tone = "neutral" }) {
-  return (
-    <div className={`message message-${tone}`} role={tone === "error" ? "alert" : "status"}>
-      <strong>{title}</strong>
-      {detail && <p>{detail}</p>}
-    </div>
-  );
 }
 
 function SelectionDetails({ selection }) {
@@ -67,6 +61,16 @@ function SelectionDetails({ selection }) {
 }
 
 export default function App() {
+  const initialHash = useMemo(
+    () => parseHash(typeof window !== "undefined" ? window.location.hash : ""),
+    [],
+  );
+  const [view, setView] = useState(initialHash.view);
+  const [diffParams, setDiffParams] = useState({
+    a: initialHash.a,
+    b: initialHash.b,
+    focus: initialHash.focus,
+  });
   const [sessions, setSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [sessionsError, setSessionsError] = useState(null);
@@ -75,6 +79,37 @@ export default function App() {
   const [asyncOnly, setAsyncOnly] = useState(false);
   const [selectedAlertId, setSelectedAlertId] = useState(null);
   const [dismissedAlertId, setDismissedAlertId] = useState(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    if (view === "diff") {
+      const hash = `#${buildDiffHash(diffParams)}`;
+      if (window.location.hash !== hash) {
+        const base = `${window.location.pathname}${window.location.search}`;
+        window.history.replaceState(null, "", `${base}${hash}`);
+      }
+    } else if (window.location.hash) {
+      const base = `${window.location.pathname}${window.location.search}`;
+      window.history.replaceState(null, "", base || "/");
+    }
+  }, [view, diffParams]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return undefined;
+    }
+    const handleHashChange = () => {
+      const next = parseHash(window.location.hash);
+      setView(next.view);
+      if (next.view === "diff") {
+        setDiffParams({ a: next.a, b: next.b, focus: next.focus });
+      }
+    };
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  }, []);
 
   const loadSessions = useCallback(async (signal) => {
     setSessionsLoading(true);
@@ -101,10 +136,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (view !== "live") {
+      return undefined;
+    }
     const controller = new AbortController();
     loadSessions(controller.signal);
     return () => controller.abort();
-  }, [loadSessions]);
+  }, [loadSessions, view]);
 
   useEffect(() => {
     setSelectedNode(null);
@@ -119,13 +157,17 @@ export default function App() {
   );
 
   const stream = useFlamegraphSocket(streamUrl(), {
-    sessionId: selectedId,
+    sessionId: view === "live" ? selectedId : null,
     intervalMs: 2000,
   });
 
   const handleRefresh = useCallback(() => {
     loadSessions();
   }, [loadSessions]);
+
+  const handleDiffParamsChange = useCallback((patch) => {
+    setDiffParams((current) => ({ ...current, ...patch }));
+  }, []);
 
   const handleSelectNode = useCallback((node) => {
     setSelectedNode(node);
@@ -176,95 +218,124 @@ export default function App() {
           <h1>TachyonPulse</h1>
           <p className="tagline">Live Python profiler dashboard</p>
         </div>
+        <nav className="view-tabs" aria-label="Dashboard views">
+          <button
+            type="button"
+            className={view === "live" ? "view-tab-active" : ""}
+            aria-pressed={view === "live"}
+            onClick={() => setView("live")}
+          >
+            Live
+          </button>
+          <button
+            type="button"
+            className={view === "diff" ? "view-tab-active" : ""}
+            aria-pressed={view === "diff"}
+            onClick={() => setView("diff")}
+          >
+            Diff
+          </button>
+        </nav>
       </header>
 
       <main className="layout">
-        {sessionsError && (
-          <Message
-            tone="error"
-            title="Could not load sessions"
-            detail={sessionsError}
+        {view === "diff" ? (
+          <DiffView
+            baselineId={diffParams.a}
+            currentId={diffParams.b}
+            focus={diffParams.focus}
+            onChange={handleDiffParamsChange}
           />
-        )}
-
-        <SessionPicker
-          sessions={sessions}
-          selectedId={selectedId}
-          manifest={manifest}
-          loading={sessionsLoading}
-          onSelect={setSelectedId}
-          onRefresh={handleRefresh}
-        />
-
-        {selectedId && (
-          <StatsBar
-            status={stream.status}
-            frame={stream.frame}
-            heartbeatAt={stream.heartbeatAt}
-            manifest={manifest}
-            error={stream.error}
-          />
-        )}
-
-        <AlertToast
-          alert={toastAlert}
-          onSelect={handleSelectAlert}
-          onDismiss={handleDismissAlert}
-        />
-
-        <section className="panel graph-panel" aria-label="Profile">
-          {sessionsLoading && sessions.length === 0 ? (
-            <Message title="Loading sessions..." />
-          ) : !selectedId ? (
-            <Message
-              title="No captures yet"
-              detail="Run `pulse attach` or `pulse stream`, then press Refresh."
-            />
-          ) : !stream.frame ? (
-            stream.error ? (
-              <Message tone="error" title="Stream error" detail={stream.error} />
-            ) : (
-              <Message title="Waiting for the first frame..." />
-            )
-          ) : !isRenderableTree(stream.frame.tree) ? (
-            <Message
-              title="No samples yet"
-              detail="The capture is connected but has not recorded any stacks yet."
-            />
-          ) : (
-            <>
-              <div className="graph-toolbar">
-                <label className="toggle">
-                  <input
-                    type="checkbox"
-                    checked={asyncOnly && hasTasks}
-                    onChange={handleAsyncOnlyChange}
-                    disabled={!hasTasks}
-                  />
-                  Async only
-                </label>
-                <span className="graph-hint">
-                  {hasTasks
-                    ? "Task bands are grouped under their OS thread"
-                    : "No asyncio task bands in this capture"}
-                </span>
-              </div>
-              <FlameGraph
-                tree={displayTree}
-                onSelect={handleSelectNode}
-                highlightAlert={selectedAlert}
+        ) : (
+          <>
+            {sessionsError && (
+              <Message
+                tone="error"
+                title="Could not load sessions"
+                detail={sessionsError}
               />
-              {selectedNode && <SelectionDetails selection={selectedNode} />}
-            </>
-          )}
-        </section>
+            )}
 
-        {selectedId && (
-          <AlertTimeline
-            alerts={alerts}
-            selectedAlertId={selectedAlertId}
-            onSelect={handleSelectAlert}
-          />
+            <SessionPicker
+              sessions={sessions}
+              selectedId={selectedId}
+              manifest={manifest}
+              loading={sessionsLoading}
+              onSelect={setSelectedId}
+              onRefresh={handleRefresh}
+            />
+
+            {selectedId && (
+              <StatsBar
+                status={stream.status}
+                frame={stream.frame}
+                heartbeatAt={stream.heartbeatAt}
+                manifest={manifest}
+                error={stream.error}
+              />
+            )}
+
+            <AlertToast
+              alert={toastAlert}
+              onSelect={handleSelectAlert}
+              onDismiss={handleDismissAlert}
+            />
+
+            <section className="panel graph-panel" aria-label="Profile">
+              {sessionsLoading && sessions.length === 0 ? (
+                <Message title="Loading sessions..." />
+              ) : !selectedId ? (
+                <Message
+                  title="No captures yet"
+                  detail="Run `pulse attach` or `pulse stream`, then press Refresh."
+                />
+              ) : !stream.frame ? (
+                stream.error ? (
+                  <Message tone="error" title="Stream error" detail={stream.error} />
+                ) : (
+                  <Message title="Waiting for the first frame..." />
+                )
+              ) : !isRenderableTree(stream.frame.tree) ? (
+                <Message
+                  title="No samples yet"
+                  detail="The capture is connected but has not recorded any stacks yet."
+                />
+              ) : (
+                <>
+                  <div className="graph-toolbar">
+                    <label className="toggle">
+                      <input
+                        type="checkbox"
+                        checked={asyncOnly && hasTasks}
+                        onChange={handleAsyncOnlyChange}
+                        disabled={!hasTasks}
+                      />
+                      Async only
+                    </label>
+                    <span className="graph-hint">
+                      {hasTasks
+                        ? "Task bands are grouped under their OS thread"
+                        : "No asyncio task bands in this capture"}
+                    </span>
+                  </div>
+                  <FlameGraph
+                    tree={displayTree}
+                    onSelect={handleSelectNode}
+                    highlightAlert={selectedAlert}
+                  />
+                  {selectedNode && <SelectionDetails selection={selectedNode} />}
+                </>
+              )}
+            </section>
+
+            {selectedId && (
+              <AlertTimeline
+                alerts={alerts}
+                selectedAlertId={selectedAlertId}
+                onSelect={handleSelectAlert}
+              />
+            )}
+          </>
         )}
       </main>
     </div>

@@ -5,6 +5,10 @@
   "current": 1.0,
   "delta": 20,
   "delta_share": 0.0,
+  "self_baseline": 1.0,
+  "self_current": 1.0,
+  "self_delta_share": 0.0,
+  "kind": "unchanged",
   "children": [
     {
       "name": "C:\\work\\app.py:hot",
@@ -13,6 +17,10 @@
       "current": 0.6,
       "delta": 42,
       "delta_share": 0.3,
+      "self_baseline": 0.3,
+      "self_current": 0.6,
+      "self_delta_share": 0.3,
+      "kind": "regression",
       "line": 12,
       "children": []
     },
@@ -23,6 +31,10 @@
       "current": 0.4,
       "delta": -22,
       "delta_share": -0.3,
+      "self_baseline": 0.7,
+      "self_current": 0.4,
+      "self_delta_share": -0.3,
+      "kind": "improvement",
       "line": 3,
       "children": []
     }

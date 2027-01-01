@@ -427,3 +427,221 @@ select:disabled {
   stroke: #fde047;
   stroke-width: 2.5px;
 }
+
+.flamegraph g.frame.frame-highlight rect {
+  stroke: #fde047;
+  stroke-width: 2.5px;
+}
+
+.view-tabs {
+  display: inline-flex;
+  gap: 0.35rem;
+}
+
+.view-tabs button {
+  min-width: 4.5rem;
+}
+
+.view-tab-active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--accent);
+}
+
+.diff-panel {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.diff-toolbar {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.diff-toolbar .picker-row select {
+  flex: 1 1 240px;
+  max-width: 420px;
+}
+
+.diff-share-row label {
+  font-size: 0.85rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.diff-share-url {
+  flex: 1 1 360px;
+  min-width: 0;
+  max-width: 760px;
+  font: 0.82rem ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: var(--text);
+  background: #0b1222;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.45rem 0.6rem;
+}
+
+.diff-copy-status {
+  color: var(--ok);
+  font-size: 0.82rem;
+}
+
+.diff-summary {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.45);
+  padding: 0.65rem 0.8rem;
+  font-size: 0.85rem;
+}
+
+.diff-summary p {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
+.diff-summary p:first-child {
+  margin-top: 0;
+}
+
+.diff-muted {
+  color: var(--muted);
+}
+
+.diff-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.diff-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.diff-swatch {
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 2px;
+}
+
+.diff-swatch-regression {
+  background: #dc2626;
+}
+
+.diff-swatch-improvement {
+  background: #2563eb;
+}
+
+.diff-swatch-unchanged {
+  background: #64748b;
+}
+
+.diff-legend-note {
+  flex-basis: 100%;
+}
+
+.diff-selection-missing {
+  border-left: 3px solid var(--warn);
+  padding-left: 0.6rem;
+}
+
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.diff-table th,
+.diff-table td {
+  text-align: left;
+  padding: 0.42rem 0.55rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.diff-table thead th {
+  color: var(--muted);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.diff-table td.numeric {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.diff-group-row th {
+  background: rgba(30, 41, 59, 0.55);
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.diff-group-hint {
+  color: var(--muted);
+  font-weight: normal;
+  font-size: 0.75rem;
+}
+
+.diff-row {
+  cursor: pointer;
+}
+
+.diff-row:hover,
+.diff-row:focus-visible {
+  background: rgba(56, 189, 248, 0.08);
+  outline: none;
+}
+
+.diff-row-selected {
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.diff-row-regression {
+  border-left: 3px solid #dc2626;
+}
+
+.diff-row-improvement {
+  border-left: 3px solid #2563eb;
+}
+
+.diff-row-unchanged {
+  border-left: 3px solid #64748b;
+}
+
+.diff-row code {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.diff-line {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+  margin-top: 0.1rem;
+}
+
+.badge-removed {
+  color: var(--warn);
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+  margin-left: 0.4rem;
+}
+
+.badge-added {
+  color: var(--ok);
+  border-color: rgba(52, 211, 153, 0.4);
+  background: rgba(52, 211, 153, 0.1);
+  margin-left: 0.4rem;
+}
+
+.diff-empty-row td {
+  color: var(--muted);
+  font-style: italic;
+}

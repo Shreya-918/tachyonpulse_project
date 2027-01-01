@@ -44,12 +44,16 @@ function selectedFromItem(item) {
   return { name: data.name, value: data.value, path };
 }
 
+function frameName(frame) {
+  return frame.getAttribute("name") || frame.__data__?.data?.name || "";
+}
+
 function applyAlertHighlight(container, alert) {
   if (!container) {
     return;
   }
   for (const frame of container.querySelectorAll("g.frame")) {
-    const name = frame.getAttribute("name") || frame.__data__?.data?.name || "";
+    const name = frameName(frame);
     const matched = Boolean(alert) && alertMatchesFrame(name, alert);
     frame.classList.toggle("frame-alert", matched);
     if (matched) {
@@ -60,11 +64,36 @@ function applyAlertHighlight(container, alert) {
   }
 }
 
-export default function FlameGraph({ tree, onSelect, highlightAlert = null }) {
+function applyFrameHighlight(container, highlightFrame) {
+  if (!container) {
+    return;
+  }
+  for (const frame of container.querySelectorAll("g.frame")) {
+    const matched = Boolean(highlightFrame) && frameName(frame) === highlightFrame;
+    frame.classList.toggle("frame-highlight", matched);
+    if (matched) {
+      frame.setAttribute("data-highlight-match", "true");
+    } else {
+      frame.removeAttribute("data-highlight-match");
+    }
+  }
+}
+
+export default function FlameGraph({
+  tree,
+  onSelect,
+  highlightAlert = null,
+  highlightFrame = null,
+  colorMapper = null,
+  tooltipFormatter = null,
+}) {
   const containerRef = useRef(null);
   const chartRef = useRef(null);
   const onSelectRef = useRef(onSelect);
   const highlightRef = useRef(highlightAlert);
+  const highlightFrameRef = useRef(highlightFrame);
+  const colorMapperRef = useRef(colorMapper);
+  const tooltipFormatterRef = useRef(tooltipFormatter);
   const width = useElementWidth(containerRef);
 
   useEffect(() => {
@@ -74,6 +103,18 @@ export default function FlameGraph({ tree, onSelect, highlightAlert = null }) {
   useEffect(() => {
     highlightRef.current = highlightAlert;
   }, [highlightAlert]);
+
+  useEffect(() => {
+    highlightFrameRef.current = highlightFrame;
+  }, [highlightFrame]);
+
+  useEffect(() => {
+    colorMapperRef.current = colorMapper;
+  }, [colorMapper]);
+
+  useEffect(() => {
+    tooltipFormatterRef.current = tooltipFormatter;
+  }, [tooltipFormatter]);
 
   // Build one chart instance per container width. Rebuilding on every frame would
   // restart d3-flame-graph's enter animation every two seconds and make the graph flicker.
@@ -92,7 +133,16 @@ export default function FlameGraph({ tree, onSelect, highlightAlert = null }) {
       .tooltip(
         flamegraphTooltip
           .defaultFlamegraphTooltip()
-          .text((item) => `${item.data.name}: ${item.data.value} samples`),
+          .text((item) =>
+            tooltipFormatterRef.current
+              ? tooltipFormatterRef.current(item)
+              : `${item.data.name}: ${item.data.value} samples`,
+          ),
+      )
+      .setColorMapper((item, originalColor) =>
+        colorMapperRef.current
+          ? colorMapperRef.current(item.data)
+          : originalColor,
       )
       .onClick((item) => onSelectRef.current?.(selectedFromItem(item)));
     chartRef.current = chart;
@@ -113,11 +163,16 @@ export default function FlameGraph({ tree, onSelect, highlightAlert = null }) {
     }
     select(node).datum(tree).call(chart);
     applyAlertHighlight(node, highlightRef.current);
+    applyFrameHighlight(node, highlightFrameRef.current);
   }, [tree, width]);
 
   useEffect(() => {
     applyAlertHighlight(containerRef.current, highlightAlert);
   }, [highlightAlert, tree, width]);
+
+  useEffect(() => {
+    applyFrameHighlight(containerRef.current, highlightFrame);
+  }, [highlightFrame, tree, width]);
 
   return (
     <div

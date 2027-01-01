@@ -364,6 +364,7 @@ class FunctionDelta:
     delta_share: float
     significant: bool
     kind: str
+    presence: str
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -379,6 +380,7 @@ class FunctionDelta:
             "delta_share": self.delta_share,
             "significant": self.significant,
             "kind": self.kind,
+            "presence": self.presence,
         }
 
 
@@ -406,6 +408,12 @@ def _share_table(
             kind = "unchanged"
         base_line = _representative_line(baseline_profile.line_samples.get(key))
         cur_line = _representative_line(current_profile.line_samples.get(key))
+        if base_count == 0:
+            presence = "added"
+        elif cur_count == 0:
+            presence = "removed"
+        else:
+            presence = "present"
         rows.append(
             FunctionDelta(
                 file=key.file,
@@ -420,6 +428,7 @@ def _share_table(
                 delta_share=delta_share,
                 significant=significant,
                 kind=kind,
+                presence=presence,
             )
         )
     rows.sort(
@@ -469,11 +478,16 @@ def _tree_children(
     baseline_total: int,
     current_total: int,
     line_map: dict[FrameKey, int | None],
+    function_map: dict[FrameKey, FunctionDelta],
 ) -> list[dict[str, Any]]:
     children: list[dict[str, Any]] = []
     for key, child in node.children.items():
         base_share = child.baseline_count / baseline_total
         cur_share = child.current_count / current_total
+        row = function_map.get(key)
+        # Inclusive shares drive node width; self shares drive colour/classification.
+        self_baseline = row.baseline_share if row is not None else 0.0
+        self_current = row.current_share if row is not None else 0.0
         item: dict[str, Any] = {
             "name": key.label,
             "value": child.current_count,
@@ -481,8 +495,18 @@ def _tree_children(
             "current": cur_share,
             "delta": child.current_count - child.baseline_count,
             "delta_share": cur_share - base_share,
+            "self_baseline": self_baseline,
+            "self_current": self_current,
+            "self_delta_share": self_current - self_baseline,
+            "kind": row.kind if row is not None else "unchanged",
             "line": line_map.get(key),
-            "children": _tree_children(child, baseline_total, current_total, line_map),
+            "children": _tree_children(
+                child,
+                baseline_total,
+                current_total,
+                line_map,
+                function_map,
+            ),
         }
         children.append(item)
     children.sort(key=lambda item: (-int(item["value"]), str(item["name"])))
@@ -508,6 +532,7 @@ def _line_map(
 def _build_diff_tree(
     baseline_profile: _BinaryProfile,
     current_profile: _BinaryProfile,
+    function_map: dict[FrameKey, FunctionDelta],
 ) -> dict[str, Any]:
     root = _DiffNode()
     _insert_stacks(root, baseline_profile.stacks, baseline=True)
@@ -530,11 +555,16 @@ def _build_diff_tree(
         "current": 1.0,
         "delta": root.current_count - root.baseline_count,
         "delta_share": 0.0,
+        "self_baseline": 1.0,
+        "self_current": 1.0,
+        "self_delta_share": 0.0,
+        "kind": "unchanged",
         "children": _tree_children(
             root,
             baseline_profile.total_self,
             current_profile.total_self,
             lines,
+            function_map,
         ),
     }
 
@@ -573,6 +603,7 @@ class DiffResult:
     functions: list[FunctionDelta]
     regressions: list[FunctionDelta]
     improvements: list[FunctionDelta]
+    unchanged: list[FunctionDelta]
     tree: dict[str, Any]
 
     def to_dict(self) -> dict[str, Any]:
@@ -585,6 +616,7 @@ class DiffResult:
             "functions": [row.to_dict() for row in self.functions],
             "regressions": [row.to_dict() for row in self.regressions],
             "improvements": [row.to_dict() for row in self.improvements],
+            "unchanged": [row.to_dict() for row in self.unchanged],
             "tree": self.tree,
         }
 
@@ -762,7 +794,12 @@ def diff_snapshots(
         (row for row in functions if row.kind == "improvement"),
         key=lambda row: (row.delta_share, row.file, row.function),
     )
-    tree = _build_diff_tree(baseline_profile, current_profile)
+    unchanged = sorted(
+        (row for row in functions if row.kind == "unchanged"),
+        key=lambda row: (-abs(row.delta_share), row.file, row.function),
+    )
+    function_map = {FrameKey(row.file, row.function): row for row in functions}
+    tree = _build_diff_tree(baseline_profile, current_profile, function_map)
     return DiffResult(
         baseline=_capture_summary(baseline_snapshot, baseline_profile.total_self),
         current=_capture_summary(current_snapshot, current_profile.total_self),
@@ -775,5 +812,6 @@ def diff_snapshots(
         functions=functions,
         regressions=regressions,
         improvements=improvements,
+        unchanged=unchanged,
         tree=tree,
     )

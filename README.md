@@ -34,8 +34,13 @@ sessions, and streams a live flamegraph to a React dashboard.
 > full path + function, line shown for information only, A/A noise-floor calibration
 > with measured default, comparability/async rejection, C3 diff-tree fields and C5
 > optional `load` label; blank-line shift is not a regression, `--variant slow` ranks
-> `_slow_hotspot` first). See `docs/spike-report.md`, `docs/contracts.md`,
-> `docs/overhead.md` and `docs/decisions.md` for the evidence and frozen contracts.
+> `_slow_hotspot` first);
+> T3.3 diff UI complete (Live/Diff tabs, baseline/target selectors, backend-classified
+> red/blue differential flamegraph, sorted regression/improvement/unchanged table,
+> multi-path function highlight, removed-function state, shareable `#diff` URL with
+> copy button; `GET /api/diff` maps missing snapshots to 404 and non-comparable/async to
+> 422). See `docs/spike-report.md`, `docs/contracts.md`, `docs/overhead.md`,
+> `docs/dashboard.md` and `docs/decisions.md` for the evidence and frozen contracts.
 
 ---
 
@@ -53,6 +58,7 @@ sessions, and streams a live flamegraph to a React dashboard.
 | Folded stacks, trees, snapshots, diff engine | `pulse/engine/` |
 | Durable snapshot store, SQLite index, A/B labels, retention | `pulse/engine/snapshot.py`, `pulse/server/store.py` (T3.1) |
 | Share-based diff on full paths with A/A noise floor, comparability checks | `pulse/engine/diff.py`, `pulse diff` (T3.2) |
+| Diff UI: baseline/target selectors, red/blue flamegraph, sorted table, shareable URL | `pulse/ui/src/components/DiffView.jsx`, `GET /api/diff` (T3.3) |
 | Rust accelerator for fold/tree/diff | `rust/pulse_fold/` |
 | FastAPI + WebSocket backend, hung-process watcher | `pulse/server/` |
 | React + d3-flame-graph dashboard | `pulse/ui/` |
@@ -119,6 +125,11 @@ python -m pulse diff --baseline runs/<A-session> --current runs/<B-session>
 python -m pulse diff --baseline runs/<A-session> --current runs/<B-session> `
   --aa-baseline runs/<AA-1> --aa-current runs/<AA-2> --json
 ```
+
+Diff UI: start the server and dashboard as above, then open the **Diff** tab, pick
+baseline/target snapshots, click a function row or frame to highlight every matching
+call path, and use **Copy diff link** to share the exact view. The hash URL
+`#diff?a=<baseline>&b=<target>&focus=<file:function>` restores the same selection.
 
 CI (`.github/workflows/ci.yml`) runs ruff, pytest, the smoke test, dashboard tests/build,
 and Rust fmt/clippy/tests.

@@ -33,7 +33,9 @@ async function requestJson(path, options = {}) {
     } catch {
       // Keep the HTTP status text when the body is not JSON.
     }
-    throw new Error(detail);
+    const error = new Error(detail);
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }
@@ -48,4 +50,13 @@ export function fetchSession(sessionId, signal) {
 
 export function fetchSessionTree(sessionId, signal) {
   return requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/tree`, { signal });
+}
+
+export function fetchSnapshots(signal) {
+  return requestJson("/api/snapshots", { signal });
+}
+
+export function fetchDiff(baselineId, currentId, signal) {
+  const params = new URLSearchParams({ a: baselineId, b: currentId });
+  return requestJson(`/api/diff?${params.toString()}`, { signal });
 }

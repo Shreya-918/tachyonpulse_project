@@ -8,6 +8,8 @@ Endpoints:
 * ``GET /api/sessions/{id}`` - return one C5 manifest.
 * ``DELETE /api/sessions/{id}`` - stop an active capture and remove its run directory.
 * ``GET /api/sessions/{id}/tree`` - fold the session's C1 chunks into a C3 tree.
+* ``GET /api/snapshots`` and label/save helpers - T3.1 snapshot store.
+* ``GET /api/diff?a=..&b=..`` - T3.2/T3.3 share-based diff of two snapshots.
 
 Layer: ``pulse.server`` (C0). Reads ``runs/<id>/`` and engine output; to start and stop
 captures it runs the CLI in a subprocess so this package never imports ``pulse.agent``.
@@ -40,11 +42,13 @@ from pydantic import (
 )
 
 from pulse import __version__
+from pulse.engine.diff import DiffError
+from pulse.engine.diff import diff_snapshots as engine_diff_snapshots
 from pulse.engine.folded import FoldedParseError, parse_file
 from pulse.engine.snapshot import SnapshotError
 from pulse.engine.tasks import normalize_task_tree
 from pulse.engine.tree import TreeNode, build_tree
-from pulse.server.store import SnapshotNotFound, SnapshotStore
+from pulse.server.store import SnapshotNotFound, SnapshotStore, SnapshotStoreError
 from pulse.server.ws import DEFAULT_HEARTBEAT_S, StreamHub, StreamSnapshot
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -399,6 +403,12 @@ class SessionManager:
         snapshot = self.snapshots.load(snapshot_id)
         return normalize_task_tree(snapshot.tree())
 
+    def diff_snapshots(self, baseline_id: str, current_id: str) -> dict[str, Any]:
+        """Diff two indexed snapshots by self-sample share (T3.2/T3.3)."""
+        baseline = self.snapshots.load(baseline_id)
+        current = self.snapshots.load(current_id)
+        return engine_diff_snapshots(baseline.root, current.root).to_dict()
+
     def save_snapshot(self, session_id: str, *, label: str | None | object = ...):
         return self.snapshots.save(session_id, label=label)
 
@@ -610,6 +620,17 @@ def create_app(
     @application.get("/api/snapshots")
     def list_snapshots(label: Label | None = None) -> list[dict[str, Any]]:
         return sessions().list_snapshots(label=label)
+
+    @application.get("/api/diff")
+    def diff_snapshots(a: str, b: str) -> dict[str, Any]:
+        try:
+            return sessions().diff_snapshots(a, b)
+        except SnapshotNotFound as exc:
+            raise HTTPException(status_code=404, detail="snapshot not found") from exc
+        except SnapshotStoreError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        except (SnapshotError, DiffError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @application.get("/api/snapshots/{snapshot_id}")
     def get_snapshot(snapshot_id: str) -> dict[str, Any]:

@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 import psutil
 import pytest
+from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[1]
 CHAOS_RUN = ROOT / "targets" / "chaos_app" / "run.py"
@@ -28,6 +29,7 @@ from pulse.engine.diff import (
     diff_snapshots,
 )
 from pulse.engine.snapshot import load_snapshot
+from pulse.server.app import create_app
 
 
 def free_port() -> int:
@@ -153,7 +155,12 @@ def capture_chaos(
 def live_captures(tmp_path_factory):
     runs_root = tmp_path_factory.mktemp("diff_live")
     normal_a = capture_chaos(runs_root, variant="normal", label="A")
-    normal_b = capture_chaos(runs_root, variant="normal", label="A")
+    normal_b = capture_chaos(
+    runs_root,
+    variant="normal",
+    label="A",
+    duration=3.0,
+)
     slow = capture_chaos(runs_root, variant="slow", label="B")
     return {"a": normal_a, "b": normal_b, "slow": slow}
 
@@ -176,6 +183,10 @@ def assert_diff_tree(node: dict, *, root: bool = False) -> None:
         "current",
         "delta",
         "delta_share",
+        "self_baseline",
+        "self_current",
+        "self_delta_share",
+        "kind",
     }
     assert required <= set(node)
     assert set(node) <= required | {"line"}
@@ -186,6 +197,12 @@ def assert_diff_tree(node: dict, *, root: bool = False) -> None:
     assert 0.0 <= node["baseline"] <= 1.0
     assert 0.0 <= node["current"] <= 1.0
     assert node["delta_share"] == pytest.approx(node["current"] - node["baseline"])
+    assert 0.0 <= node["self_baseline"] <= 1.0
+    assert 0.0 <= node["self_current"] <= 1.0
+    assert node["self_delta_share"] == pytest.approx(
+        node["self_current"] - node["self_baseline"]
+    )
+    assert node["kind"] in ("regression", "improvement", "unchanged")
     if "line" in node:
         assert node["line"] is None or (
             isinstance(node["line"], int)
@@ -197,6 +214,10 @@ def assert_diff_tree(node: dict, *, root: bool = False) -> None:
         assert node["baseline"] == 1.0
         assert node["current"] == 1.0
         assert node["delta_share"] == 0.0
+        assert node["self_baseline"] == 1.0
+        assert node["self_current"] == 1.0
+        assert node["self_delta_share"] == 0.0
+        assert node["kind"] == "unchanged"
     values = [child["value"] for child in node["children"]]
     assert values == sorted(values, reverse=True)
     for child in node["children"]:
@@ -348,6 +369,13 @@ def test_live_slow_variant_ranks_slow_hotspot_first(live_captures, capsys) -> No
     )
     assert node["current"] > node["baseline"]
     assert node["line"] == top["line"]
+    # Node colour/classification comes from backend self-share delta + kind, while
+    # .current/.delta_share remain the inclusive width provenance.
+    assert node["self_baseline"] == pytest.approx(top["baseline_share"])
+    assert node["self_current"] == pytest.approx(top["current_share"])
+    assert node["self_delta_share"] == pytest.approx(top["delta_share"])
+    assert node["kind"] == "regression"
+    assert top["presence"] == "added"
 
     code = main(["diff", "--baseline", str(a), "--current", str(slow)])
     assert code == 0
@@ -356,6 +384,99 @@ def test_live_slow_variant_ranks_slow_hotspot_first(live_captures, capsys) -> No
     row_line = next(line for line in table.splitlines() if "_slow_hotspot" in line)
     tokens = row_line.split()
     assert str(top["line"]) in tokens
+
+
+def test_diff_endpoint_returns_backend_classified_tree_and_rows(live_captures) -> None:
+    app = create_app(live_captures["a"].parent)
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/diff",
+            params={"a": live_captures["a"].name, "b": live_captures["slow"].name},
+        )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["regressions"][0]["function"] == "_slow_hotspot"
+    assert payload["regressions"][0]["kind"] == "regression"
+    assert payload["regressions"][0]["presence"] == "added"
+    tree = payload["tree"]
+    assert_diff_tree(tree, root=True)
+    node = next(
+        item for item in walk_tree(tree) if item["name"].endswith("app.py:_slow_hotspot")
+    )
+    assert node["kind"] == "regression"
+    assert node["self_delta_share"] == pytest.approx(
+        payload["regressions"][0]["delta_share"]
+    )
+    assert node["value"] > 0
+
+
+def test_diff_endpoint_self_comparison_is_neutral(live_captures) -> None:
+    snapshot_id = live_captures["a"].name
+    app = create_app(live_captures["a"].parent)
+    with TestClient(app) as client:
+        response = client.get("/api/diff", params={"a": snapshot_id, "b": snapshot_id})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["regressions"] == []
+    assert payload["improvements"] == []
+    assert payload["functions"]
+    assert all(row["kind"] == "unchanged" for row in payload["functions"])
+    assert all(row["delta_share"] == 0.0 for row in payload["functions"])
+    assert all(row["presence"] == "present" for row in payload["functions"])
+    assert all(node["kind"] == "unchanged" for node in walk_tree(payload["tree"]))
+
+
+def test_diff_endpoint_missing_snapshot_is_404_and_bad_compare_is_422(
+    live_captures, tmp_path
+) -> None:
+    app = create_app(live_captures["a"].parent)
+    with TestClient(app) as client:
+        missing = client.get(
+            "/api/diff",
+            params={"a": live_captures["a"].name, "b": "s_20990101T000000_99999"},
+        )
+        invalid = client.get(
+            "/api/diff",
+            params={"a": "not-a-snapshot", "b": live_captures["b"].name},
+        )
+        absent_params = client.get("/api/diff")
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "snapshot not found"
+    assert invalid.status_code == 404
+    assert absent_params.status_code == 422
+
+    # Same build/load settings but different mode: rejected as non-comparable.
+    base = copy_snapshot(live_captures["a"], tmp_path / live_captures["a"].name)
+    other = copy_snapshot(
+        live_captures["b"], tmp_path / live_captures["b"].name, mode="cpu"
+    )
+    assert base.is_dir() and other.is_dir()
+    bad_app = create_app(tmp_path)
+    with TestClient(bad_app) as client:
+        response = client.get(
+            "/api/diff",
+            params={"a": live_captures["a"].name, "b": live_captures["b"].name},
+        )
+    assert response.status_code == 422
+    assert "not comparable" in response.json()["detail"]
+    assert "mode differs" in response.json()["detail"]
+
+    # Async-aware captures are an unsupported capture kind -> 422 as well.
+    async_dir = copy_snapshot(
+        live_captures["a"],
+        tmp_path / "s_20261231T235958_9999",
+        id="s_20261231T235958_9999",
+        async_aware=True,
+        async_mode="running",
+    )
+    assert async_dir.is_dir()
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.get(
+            "/api/diff",
+            params={"a": "s_20261231T235958_9999", "b": live_captures["b"].name},
+        )
+    assert response.status_code == 422
+    assert "thread captures only" in response.json()["detail"]
 
 
 def test_cli_aa_calibration_and_explicit_noise_floor(live_captures, capsys) -> None:
@@ -532,3 +653,86 @@ def test_inserting_a_blank_line_produces_no_regression(tmp_path) -> None:
     assert abs(row.delta_share) < DEFAULT_NOISE_FLOOR
     assert all(item.function != "hot" for item in result.regressions)
     assert result.regressions == []
+
+
+REMOVED_FUNCTION_BASELINE = """def gone() -> int:
+    total = 0
+    for i in range(1_200_000):
+        total += (i * 5) % 17
+    return total
+
+
+def stay() -> int:
+    total = 0
+    for i in range(1_200_000):
+        total += (i * 7) % 13
+    return total
+
+
+print("READY", flush=True)
+while True:
+    gone()
+    stay()
+"""
+
+
+REMOVED_FUNCTION_CURRENT = """def stay() -> int:
+    total = 0
+    for i in range(1_200_000):
+        total += (i * 7) % 13
+    return total
+
+
+print("READY", flush=True)
+while True:
+    stay()
+"""
+
+
+def test_removed_function_is_classified_and_kept_in_rows(tmp_path) -> None:
+    script = tmp_path / "target.py"
+    script.write_text(REMOVED_FUNCTION_BASELINE, encoding="utf-8")
+    baseline = capture_script(tmp_path / "baseline_runs", script)
+    script.write_text(REMOVED_FUNCTION_CURRENT, encoding="utf-8")
+    current = capture_script(tmp_path / "current_runs", script)
+
+    result = diff_snapshots(baseline, current)
+    removed_rows = [row for row in result.functions if row.function == "gone"]
+    assert len(removed_rows) == 1
+    gone = removed_rows[0]
+    assert gone.file == str(script.resolve())
+    assert gone.presence == "removed"
+    assert gone.baseline_samples > 0
+    assert gone.current_samples == 0
+    assert gone.current_share == 0.0
+    # A large decrease is an improvement, not a regression; it stays in the rows.
+    assert gone.kind == "improvement"
+    assert gone in result.improvements
+    assert all(row.function != "gone" for row in result.regressions)
+
+    node = next(
+        item for item in walk_tree(result.tree) if item["name"] == gone.file + ":gone"
+    )
+    assert node["value"] == 0
+    assert node["self_current"] == 0.0
+    assert node["kind"] == "improvement"
+
+    # A removed function whose self-share drop is inside the noise floor stays in the
+    # table as a neutral/unchanged row marked removed (current width zero).
+    within_floor = diff_snapshots(baseline, current, noise_floor=1.0)
+    neutral_gone = next(row for row in within_floor.functions if row.function == "gone")
+    assert neutral_gone.presence == "removed"
+    assert neutral_gone.current_samples == 0
+    assert neutral_gone.current_share == 0.0
+    assert neutral_gone.kind == "unchanged"
+    assert neutral_gone in within_floor.unchanged
+    assert all(row.function != "gone" for row in within_floor.regressions)
+    assert all(row.function != "gone" for row in within_floor.improvements)
+    neutral_node = next(
+        item
+        for item in walk_tree(within_floor.tree)
+        if item["name"] == neutral_gone.file + ":gone"
+    )
+    assert neutral_node["value"] == 0
+    assert neutral_node["kind"] == "unchanged"
+    assert neutral_node["self_current"] == 0.0

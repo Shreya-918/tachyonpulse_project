@@ -136,11 +136,19 @@ def check_c3_node(node: dict) -> None:
 
 
 def check_c3_diff_fields(node: dict) -> None:
-    for field in ("baseline", "current", "delta_share"):
+    for field in (
+        "baseline",
+        "current",
+        "delta_share",
+        "self_baseline",
+        "self_current",
+        "self_delta_share",
+    ):
         assert isinstance(node[field], (int, float)) and not isinstance(node[field], bool)
-    assert 0.0 <= node["baseline"] <= 1.0
-    assert 0.0 <= node["current"] <= 1.0
+    for field in ("baseline", "current", "self_baseline", "self_current"):
+        assert 0.0 <= node[field] <= 1.0
     assert isinstance(node["delta"], int) and not isinstance(node["delta"], bool)
+    assert node["kind"] in ("regression", "improvement", "unchanged")
     if "line" in node:
         assert node["line"] is None or (
             isinstance(node["line"], int) and not isinstance(node["line"], bool) and node["line"] > 0
@@ -148,7 +156,19 @@ def check_c3_diff_fields(node: dict) -> None:
 
 
 def check_c3_diff_node(node: dict, *, root: bool = False) -> None:
-    required = {"name", "value", "children", "baseline", "current", "delta", "delta_share"}
+    required = {
+        "name",
+        "value",
+        "children",
+        "baseline",
+        "current",
+        "delta",
+        "delta_share",
+        "self_baseline",
+        "self_current",
+        "self_delta_share",
+        "kind",
+    }
     assert required <= set(node)
     assert set(node) <= required | {"line"}
     assert isinstance(node["name"], str) and node["name"]
@@ -159,6 +179,9 @@ def check_c3_diff_node(node: dict, *, root: bool = False) -> None:
         assert "line" not in node
         assert node["baseline"] == 1.0 and node["current"] == 1.0
         assert node["delta_share"] == 0.0
+        assert node["self_baseline"] == 1.0 and node["self_current"] == 1.0
+        assert node["self_delta_share"] == 0.0
+        assert node["kind"] == "unchanged"
     values = [child["value"] for child in node["children"]]
     assert values == sorted(values, reverse=True), f"{node['name']} children not sorted"
     for child in node["children"]:
@@ -179,6 +202,9 @@ def test_c3_diff_tree_fixture() -> None:
     assert tree["delta"] == 20
     assert tree["children"][0]["name"] == r"C:\work\app.py:hot"
     assert tree["children"][0]["line"] == 12
+    assert tree["children"][0]["kind"] == "regression"
+    assert tree["children"][0]["self_delta_share"] == 0.3
+    assert tree["children"][1]["kind"] == "improvement"
 
 
 def test_tree_fixture_is_rederivable_from_folded() -> None:

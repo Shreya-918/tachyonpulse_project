@@ -95,16 +95,35 @@ Rules:
 - Children sorted by `value` descending.
 - The root's `value` must equal the sum of all stack counts in the source data.
 - Optional per-node field `delta` (integer, signed) is allowed **only** in diff trees.
-- Diff trees (T3.2, `pulse diff`) keep the same `name`, `value`, `children` shape and
-  add these optional fields to every node: `baseline` and `current` (fractions of that
-  capture's total self samples whose stack includes the node), `delta` (integer sample
-  count change, `current_value - baseline_value`), `delta_share` (`current - baseline`
-  share), and `line` (representative source line, integer or `null`; informational
-  only and never part of node identity). The root `value` is the current capture's total
-  self samples; its `baseline`/`current` shares are both `1.0` and `delta_share` is
-  `0.0`. Node names in diff trees are `<full source path>:<function>` matched on full
-  path + function only (ignoring line numbers, thread ids and task numbers). Normal
-  flamegraph trees omit these diff-only fields; see `fixtures/contracts/diff_tree.json`.
+- Diff trees (T3.2/T3.3, `pulse diff` and `GET /api/diff`) keep the same `name`,
+  `value`, `children` shape and add these optional fields to every node: `baseline` and
+  `current` (inclusive shares: fractions of that capture's total self samples whose stack
+  includes the node), `delta` (integer sample count change, `current_value -
+  baseline_value`), `delta_share` (`current - baseline` inclusive share), `line`
+  (representative source line, integer or `null`; informational only and never part of
+  node identity), plus the T3.3 backend self-share fields `self_baseline`, `self_current`,
+  `self_delta_share` (`self_current - self_baseline`; the node's own self-sample share,
+  not the inclusive width) and `kind` (`"regression"`, `"improvement"` or `"unchanged"`).
+  `kind` is always computed by the backend from `abs(self_delta_share) > noise_floor`
+  (strictly greater; equal-to-floor is `"unchanged"`). Consumers use `kind` and the
+  backend `noise_floor` for colour/table grouping and must not reclassify from the
+  inclusive `delta_share`; `delta_share` is only the inclusive-width provenance. The
+  root `value` is the current capture's total self samples; its inclusive shares are
+  both `1.0` with `delta_share` `0.0`, and its self shares are both `1.0` with
+  `self_delta_share` `0.0` and `kind` `"unchanged"`. Node names in diff trees are
+  `<full source path>:<function>` matched on full path + function only (ignoring line
+  numbers, thread ids and task numbers). Normal flamegraph trees omit these diff-only
+  fields; see `fixtures/contracts/diff_tree.json`.
+- `GET /api/diff?a=<baseline>&b=<current>` returns the T3.2/T3.3 diff result
+  (`baseline`, `current`, `total_self_samples`, `noise_floor`, `noise_floor_source`,
+  `functions`, `regressions`, `improvements`, additive `unchanged`, `tree`). Each
+  function row carries `presence` (`"present"`, `"removed"` or `"added"`): removed
+  functions keep `current_samples == 0` and `current_share == 0.0`, stay in
+  `functions`/`unchanged` and in the tree with width `0`, and are never dropped.
+  Status codes are consistent: missing/invalid snapshot id **404**
+  (`{"detail":"snapshot not found"}`); non-comparable captures or async-aware
+  captures **422** (never 400); store corruption **500**; missing query parameters are
+  FastAPI validation **422**.
 - No other required fields; extra fields must be ignored by consumers.
 - Presentation normalization (T2.2): `pulse.server` replaces synthetic
   `<task>:Task-N:<offset>` names with `[task N]` bands (multi-parent names keep their
